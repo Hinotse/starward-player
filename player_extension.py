@@ -1,0 +1,179 @@
+"""Add direct final-KO results to the installed player's existing monitor."""
+
+from datetime import datetime
+import json
+from pathlib import Path
+import queue
+import time
+
+from result_gate import ResultGate
+from state_source import StateSource
+
+
+def install(core, gui, player_root, app_root, event_filename="events.jsonl"):
+    if getattr(core.LogBgmMonitor, "_direct_extension_installed", False):
+        return
+    original_run = core.LogBgmMonitor._run
+    app_root = Path(app_root)
+    event_path = app_root / "diagnostics" / event_filename
+    status = {"text": "Waiting for Starward", "code": "waiting"}
+    core.direct_status = status
+
+    def record(event, **values):
+        if event == "direct_attached":
+            status["text"] = "Instant results ready"
+            status["code"] = "ready"
+        elif event == "direct_unavailable":
+            status["text"] = "Standard results — instant detection unavailable"
+            status["code"] = "fallback"
+        elif event == "direct_waiting":
+            status["text"] = "Waiting for Starward"
+            status["code"] = "waiting"
+        elif event == "monitor_stopped":
+            status["text"] = "Monitoring stopped"
+            status["code"] = "stopped"
+        elif event == "monitor_paused":
+            status["code"] = "paused"
+        payload = {"time": datetime.now().astimezone().isoformat(timespec="milliseconds"), "event": event, **values}
+        with event_path.open("a", encoding="utf-8") as output:
+            output.write(json.dumps(payload) + "\n")
+
+    def play_state(monitor, state, instant=False):
+        track = monitor.playlist_manager.choose(state)
+        if not track or not track.path.is_file():
+            return False
+        fade = monitor.player.crossfade_ms
+        try:
+            if instant:
+                monitor.player.crossfade_ms = 0
+                # The stock player skips an identical path. A new match's result
+                # must still be able to restart a one-shot cue using that path.
+                monitor.player._current = None
+            monitor.player.play(track)
+            success = monitor.player.dry_run or monitor.player.playing
+            if success:
+                record("track_played", state=state, instant=instant, track=str(track.path))
+            return success
+        finally:
+            monitor.player.crossfade_ms = fade
+
+    def run(monitor):
+        gate = ResultGate()
+        source = StateSource(monitor.config, record)
+        next_log = 0.0
+        commands = getattr(monitor, "direct_commands", None)
+        listening = getattr(monitor, "direct_listening", True)
+        record("monitor_started", direct_results=True)
+        try:
+            while not monitor.stop_event.is_set():
+                now = time.monotonic()
+                if commands:
+                    while True:
+                        try:
+                            command, value = commands.get_nowait()
+                        except queue.Empty:
+                            break
+                        try:
+                            if command == "toggle_pause":
+                                monitor.player.toggle_pause()
+                            elif command == "volume":
+                                monitor.player.set_volume(float(value))
+                            elif command == "stop_audio":
+                                monitor.player.stop()
+                            elif command == "preview":
+                                monitor.player._current = None
+                                monitor.player.play(value)
+                            elif command == "next":
+                                current = monitor.player.current
+                                state = current.state if current else "IN_GAME"
+                                monitor.player._current = None
+                                play_state(monitor, state)
+                            elif command == "reload":
+                                monitor.reload_playlists(value)
+                            elif command == "configure":
+                                monitor.config = value
+                                monitor.reload_playlists(value)
+                                monitor.player.set_volume(float(value.get("volume", .1)))
+                                monitor.player.crossfade_ms = int(value.get("crossfade_ms", 600))
+                                monitor.detector.set_player_name(value.get("player_name", ""))
+                                monitor.detector.set_player_name_2(value.get("player_name_2", ""))
+                                monitor.detector.monitor_mode = value.get("monitor_mode", "casual")
+                                monitor.tailer.sources = core._load_log_sources(value)
+                                monitor.tailer.reset()
+                                monitor._last_event_path = None
+                                source.close()
+                                source = StateSource(value, record)
+                                next_log = 0
+                            elif command == "listening":
+                                listening = bool(value)
+                                monitor.direct_listening = listening
+                                source.close()
+                                monitor.tailer.reset()
+                                monitor.detector.reset()
+                                monitor._last_event_path = None
+                                next_log = 0
+                                record("monitor_started" if listening else "monitor_paused")
+                        except Exception as error:
+                            record("control_failed", command=command, reason=str(error))
+                if listening and now >= next_log:
+                    for source_name, path, line in monitor.tailer.poll():
+                        if monitor._last_event_path != path:
+                            monitor.detector.reset()
+                            monitor._last_event_path = path
+                        state = monitor.detector.feed(line)
+                        if not state:
+                            continue
+                        if state in ("LOADING", "IN_GAME"):
+                            gate.new_log_battle()
+                        if gate.allows_result(state):
+                            if play_state(monitor, state):
+                                gate.played(state)
+                        elif state in ("RESULT_WIN", "RESULT_LOSE"):
+                            record("later_result_suppressed", state=state, battle_id=gate.battle_id)
+                        if monitor.on_event:
+                            monitor.on_event(core.StateEvent(source=source_name, state=state, line=line, path=path))
+                    next_log = time.monotonic() + monitor.poll_interval
+                try:
+                    for event in source.poll(now) if listening else []:
+                        if event["event"] == "battle_attached":
+                            gate.attach(event["battle_id"])
+                            record("battle_attached", battle_id=event["battle_id"], self_team=event["self_team"], already_finished=event["already_finished"])
+                        elif event["event"] == "direct_outcome":
+                            state = "RESULT_WIN" if event["outcome"] == "victory" else "RESULT_LOSE"
+                            record("direct_outcome", **{k: v for k, v in event.items() if k != "event"})
+                            if gate.allows_result(state) and play_state(monitor, state, instant=True):
+                                gate.played(state)
+                                if monitor.on_event:
+                                    monitor.on_event(core.StateEvent(source="Starward", state=state, line="Instant result: " + event["outcome"], path=source.game_root / "GameAssembly.dll"))
+                except Exception as error:
+                    # An unavailable state reader must leave regular playback alive.
+                    record("direct_unavailable", reason=str(error))
+                    source.close()
+                    source.next_attach = time.monotonic() + 10
+                monitor.stop_event.wait(max(0.001, min(0.01, next_log - time.monotonic())) if listening else 0.02)
+        finally:
+            source.close()
+            record("monitor_stopped")
+
+    core.LogBgmMonitor._run = run
+    core.LogBgmMonitor._direct_extension_installed = True
+    core.LogBgmMonitor._original_log_run = original_run
+
+    def submit_command(monitor, command, value=None):
+        monitor.direct_commands.put((command, value))
+
+    core.LogBgmMonitor.submit_command = submit_command
+
+    original_init = gui.BgmPlayerWindow.__init__
+
+    def window_init(window, config, config_path, dry_run=False):
+        original_init(window, config, config_path, dry_run)
+        def update_title():
+            window.root.title("Starward Player — " + status["text"])
+            window.root.after(500, update_title)
+        update_title()
+        if config.get("direct_auto_start", True):
+            window.root.after(500, window.start)
+
+    gui.BgmPlayerWindow.__init__ = window_init
+    record("extension_loaded")

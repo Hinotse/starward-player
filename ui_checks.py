@@ -1,0 +1,80 @@
+"""Check the real Tk interface and its playback controls in a scratch profile."""
+
+import json
+from pathlib import Path
+import time
+
+
+def run(window, app_root):
+    checks = []
+    report = {"passed": False, "checks": checks}
+    target = Path(app_root)/"diagnostics"/"ui-checks.json"
+
+    def pump_until(predicate, message):
+        deadline = time.monotonic()+2
+        while time.monotonic() < deadline:
+            window.root.update()
+            if predicate():
+                checks.append(message)
+                return
+            time.sleep(.01)
+        raise AssertionError(message)
+
+    def contained(widget, parent, name):
+        window.root.update_idletasks()
+        bounds = (widget.winfo_rootx(), widget.winfo_rooty(), widget.winfo_width(), widget.winfo_height())
+        outer = (parent.winfo_rootx(), parent.winfo_rooty(), parent.winfo_width(), parent.winfo_height())
+        assert bounds[0] >= outer[0] and bounds[1] >= outer[1] and bounds[0]+bounds[2] <= outer[0]+outer[2]+1 and bounds[1]+bounds[3] <= outer[1]+outer[3]+1, (name, bounds, outer)
+        checks.append(name+" fully visible")
+
+    try:
+        window.root.geometry("980x740")
+        assert window.bridge is not None, "Native file drop did not initialize"
+        checks.append("Native file drag and drop initializes")
+        window.show("overview")
+        contained(window.cue_RESULT_LOSE, window.views, "Defeat music card at minimum size")
+        window.show("settings")
+        contained(window.save_button, window.views, "Save settings button at minimum size")
+        window.save_settings()
+        saved = json.loads(window.config_path.read_text(encoding="utf-8"))
+        assert saved["ui_language"] == "zh-TW"
+        checks.append("Traditional Chinese Taiwan settings persist")
+        window.show("playlists")
+        window.select_category("MATCHING")
+        initial = window._files()
+        example = window._files("IN_GAME")[0]
+        window.add_paths([example, example])
+        assert len(window._files()) == len(initial)+(0 if example in initial else 1)
+        saved = json.loads(window.config_path.read_text(encoding="utf-8"))
+        assert saved["tracks"]["MATCHING"]["files"] == window._files()
+        checks.append("Adding songs saves once without duplicates")
+        if example not in initial:
+            window.tree.selection_set(str(len(window._files())-1))
+            window.remove_tracks()
+            assert window._files() == initial
+        checks.append("Removing a playlist entry preserves its audio file")
+        assert Path(example).is_file()
+        if window.listening:
+            window.toggle_listening()
+        pump_until(lambda: not window.monitor.direct_listening, "Automatic switching pauses through the worker")
+        window.preview_path(example, "IN_GAME")
+        pump_until(lambda: window.monitor.player.playing, "Song preview starts the real silent mixer")
+        window.toggle_play()
+        pump_until(lambda: window.monitor.player.paused, "Pause control works")
+        window.toggle_play()
+        pump_until(lambda: not window.monitor.player.paused, "Resume control works")
+        window.set_volume("17")
+        pump_until(lambda: abs(window.monitor.player.volume-.17)<.001, "Volume control reaches the playback worker")
+        assert "Starward Player" in window.root.title()
+        checks.append("Starward Player branding is displayed")
+        assert not hasattr(window, "open_mini") and not hasattr(window, "top_var")
+        checks.append("Mini player and its settings are removed")
+        pump_until(lambda: json.loads((window.config_path.parent/"obs"/"status.json").read_text(encoding="utf-8"))["title"] == Path(example).stem,
+                   "OBS text output follows current playback")
+        window.show("overview")
+        report["passed"] = True
+    except BaseException as error:
+        report["error"] = str(error)
+        raise
+    finally:
+        target.write_text(json.dumps(report, indent=2), encoding="utf-8")

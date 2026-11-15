@@ -1,0 +1,89 @@
+# Starward Player
+
+Starward（星之翼）的 Windows 配樂播放器介面與即時勝敗擴充功能。採用深色介面與**台灣繁體中文**。
+
+在遊戲回報最後一次擊倒、隊伍剩餘分數歸零時，選擇正確的勝利或敗北配樂；後續的一般結算通知不會重新播放同一段音樂。
+
+## 功能
+
+- 播放總覽、分階段播放清單與偏好設定。
+- 大廳、配對、確認、禁用與選角、載入、對戰、勝利與敗北配樂。
+- 歌曲與資料夾匯入、檔案拖曳、試聽、暫停、下一首、音量與循環播放。
+- 即時勝敗偵測與後續重複通知過濾。
+- OBS 曲名與播放狀態文字輸出。
+- 自動開始監聽；介面不提供迷你播放器。
+
+## 必要條件
+
+- Windows x64。
+- 已安裝 **NEW-SWplayer Ver1.3**，保留原始 EXE、`_internal` 與音樂檔案。
+- 建置使用 Windows 內建的 .NET Framework C# 編譯器；執行時使用既有播放器的 Python 3.11 runtime。
+
+本專案是自行撰寫的啟動器、介面與擴充程式，**不是 NEW-SWplayer 原始程式碼的分支**。原播放器、其 runtime、遊戲檔案與音樂皆未包含在此儲存庫。
+
+原播放器下載與作者資訊：[星の翼 BGMチェンジャー](https://starward-unofficial-tools.nasuchan0417.chatgpt.site/bgm)。
+
+## 建置與安裝
+
+在此資料夾開啟 PowerShell：
+
+```powershell
+.\Build.ps1
+.\Install.ps1 -Destination 'C:\Games\StarWings\NEW_SWplayer'
+```
+
+請將安裝位置改為自己的 NEW-SWplayer 資料夾，並先關閉播放器。安裝程式會備份原有程式、保留播放清單，並將原始封裝程式另存為 `NEW_SWplayer.original.exe`。
+
+安裝後仍使用原路徑的 `NEW_SWplayer.exe`，現有捷徑與遊戲啟動器可繼續使用。獨立建置的啟動器名稱為 `StarwardPlayer.exe`。
+
+需要還原時，關閉播放器並執行備份資料夾中的 `Restore.ps1`。
+
+## 相容性
+
+目前的即時偵測針對已檢查的 Starward Steam Windows x64 版本。啟動時會檢查 `GameAssembly.dll` 指紋及必要欄位配置；遊戲更新後若不相容，會使用原本的遊戲紀錄偵測。
+
+偵測僅使用程序查詢與記憶體讀取權限，不注入遊戲程式碼、不寫入遊戲記憶體，也不修改遊戲檔案。這不代表遊戲官方對此擴充功能的背書或許可。
+
+音樂本身的開頭空白會保留。
+
+## 開發與測試
+
+純邏輯測試需要 Windows 上的 Python 3.11 或更新版本：
+
+```powershell
+python -m unittest discover -s . -p 'test_*.py' -v
+```
+
+使用既有安裝進行整合測試：
+
+```powershell
+Copy-Item original-player.example.txt original-player.txt
+# 編輯 original-player.txt，填入既有播放器的資料夾。
+# 若該資料夾已安裝此擴充功能，也需設定 original-archive.txt：
+Copy-Item original-archive.example.txt original-archive.txt
+.\StarwardPlayer.Diagnostics.exe --self-test
+.\StarwardPlayer.Diagnostics.exe --check-ui
+```
+
+請先在既有播放器設定可播放的對戰、勝利與敗北歌曲。`--self-test` 透過實際播放器引擎與靜音輸出，檢查勝利、敗北、重複通知過濾與一般偵測備援。`--check-ui` 使用獨立測試設定，檢查介面、播放控制、播放清單與 OBS 輸出。
+
+一般使用者建議直接使用安裝流程，由安裝程式產生本機路徑設定。
+
+## 程式結構
+
+| 檔案 | 用途 |
+| --- | --- |
+| `Host.cs` | 使用既有 runtime 的 Windows 啟動器 |
+| `bootstrap.py` | 載入原播放器並啟用新介面 |
+| `modern_ui.py` | 深色台灣繁體中文介面 |
+| `player_extension.py` | 播放執行緒、控制指令與即時結果整合 |
+| `state_source.py` | 連接遊戲程序與讀取結果 |
+| `outcome_observer.py` | 結果判斷及獨立觀察工具 |
+| `runtime_inspector.py` | 唯讀 runtime 資訊讀取 |
+| `result_gate.py` | 防止同場結算重複播放 |
+
+`runtime_inspector.py` 的選用反組譯命令需要 `pefile` 和 `capstone`；一般播放與其他測試不需要這兩個套件。
+
+## English overview
+
+Starward Player is a Windows music-player extension with a dark Traditional Chinese (Taiwan) UI and earlier victory/defeat playback. It requires a separately obtained NEW-SWplayer Ver1.3 installation. This repository contains newly written extension source only; it does not redistribute the original player, its runtime, game assets, or music. Build with `Build.ps1`, then install with `Install.ps1 -Destination <existing-player-folder>`.

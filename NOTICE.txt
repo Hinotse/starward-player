@@ -1,0 +1,20 @@
+Starward Player — dependency and attribution notice
+
+This repository contains the newly written launcher, interface, playback
+integration, direct-state observer, installation scripts, and tests.
+
+The original NEW-SWplayer packaged application and its runtime are external
+dependencies. They are not included in this repository. Obtain them from
+their distributor and retain their accompanying notices and terms.
+
+The distributor's credits identify:
+  Original program: @0aimuR0
+  Modification/distribution: 大芹川ナス (@dainasu330)
+  https://starward-unofficial-tools.nasuchan0417.chatgpt.site/bgm
+
+Starward and its game assets belong to their respective rights holders.
+No game code, extracted assemblies, memory dumps, game assets, or music are
+included. This is an unofficial project and does not imply endorsement.
+
+No license is granted here for the original player, its runtime, Starward,
+or user-supplied music. This repository does not change their terms.

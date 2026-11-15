@@ -1,0 +1,34 @@
+# Local runtime configuration and personal files
+original-player.txt
+original-archive.txt
+profile/
+diagnostics/
+ui-preview/
+ui-check/
+.env
+.env.*
+launch-error.txt
+instant-results-install.json
+
+# Original application, game data, backups, and music
+_internal/
+Sound/
+Backup*/
+investigation/
+*.dll
+*.pyd
+*.dat
+*.bytes
+*.marshal
+*.mp3
+*.ogg
+*.wav
+*.flac
+*.zip
+
+# Build and Python output
+*.exe
+__pycache__/
+*.py[cod]
+.venv/
+.vs/

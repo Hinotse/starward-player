@@ -1,0 +1,107 @@
+"""Exercise the installed player engine with SDL's silent audio driver."""
+
+import copy
+import json
+import os
+from pathlib import Path
+import threading
+import time
+
+
+def run(core, extension, original_config, app_root):
+    os.environ["SDL_AUDIODRIVER"] = "dummy"
+    outcomes = []
+    original_source = extension.StateSource
+    original_play = core.AudioPlayer.play
+    play_calls = []
+
+    def observe_play(player, track):
+        original_play(player, track)
+        play_calls.append((track.state, threading.get_ident(), player.playing, player.crossfade_ms))
+
+    core.AudioPlayer.play = observe_play
+    try:
+        for outcome, with_direct in [("victory", True), ("defeat", True), ("victory", False)]:
+            config = copy.deepcopy(original_config)
+            config["poll_interval_sec"] = 0.02
+            config["crossfade_ms"] = 0
+            received = []
+            monitor = core.LogBgmMonitor(config, on_event=received.append, dry_run=False, base_dir=Path(app_root) / "profile")
+            original_stop = monitor.stop_event
+            begin = time.monotonic()
+            finished = threading.Event()
+            stage = [0]
+            local_name = config["player_name"]
+            state = "RESULT_WIN" if outcome == "victory" else "RESULT_LOSE"
+            word = "Win" if outcome == "victory" else "Lose"
+            log_path = Path(app_root) / "diagnostics" / "test-game-events.txt"
+
+            class FakeTailer:
+                current_source = "Integration test"
+                current_path = log_path
+
+                def poll(self):
+                    elapsed = time.monotonic()-begin
+                    if stage[0] == 0:
+                        stage[0] = 1
+                        return [("Test", log_path, "ON GAME START")]
+                    if stage[0] == 1 and elapsed > 0.12:
+                        stage[0] = 2
+                        return [("Test", log_path, "ON BATTLE END PUSH"),
+                                ("Test", log_path, "ON BATTLE RESULT PUSH"),
+                                ("Test", log_path, "upload sdk battle player " + local_name + " SubChannelId:364 ChannelAccName: ChannelAccId:0 Result:" + word)]
+                    if stage[0] == 2 and elapsed > 0.22:
+                        stage[0] = 3
+                        finished.set()
+                    return []
+
+                def reset(self):
+                    pass
+
+            class FakeSource:
+                def __init__(self, cfg, notify):
+                    self.step = 0
+                    self.game_root = Path(app_root)
+                    self.closed = False
+
+                def poll(self, now=None):
+                    if not with_direct:
+                        return []
+                    if self.step == 0:
+                        self.step = 1
+                        return [{"event": "battle_attached", "battle_id": 101, "self_team": 1, "already_finished": False}]
+                    if self.step == 1 and time.monotonic()-begin > 0.04:
+                        self.step = 2
+                        return [{"event": "direct_outcome", "battle_id": 101, "self_team": 1, "outcome": outcome,
+                                 "team_result": (1, 0) if outcome == "victory" else (0, 1),
+                                 "team_life": (3000, 0) if outcome == "victory" else (0, 3000),
+                                 "server_end": False, "server_result": False}]
+                    return []
+
+                def close(self):
+                    self.closed = True
+
+            extension.StateSource = FakeSource
+            monitor.tailer = FakeTailer()
+            start_index = len(play_calls)
+            monitor.start()
+            try:
+                assert finished.wait(3), "Monitor stopped processing events"
+                calls = play_calls[start_index:]
+                result_calls = [call for call in calls if call[0] in ("RESULT_WIN", "RESULT_LOSE")]
+                assert len(result_calls) == 1, (outcome, with_direct, result_calls)
+                assert result_calls[0][0] == state
+                assert result_calls[0][2], "SDL mixer did not start result playback"
+                assert result_calls[0][3] == 0
+                assert len({call[1] for call in calls}) == 1, "Audio playback used multiple worker threads"
+                assert any(event.state == state for event in received), "Result did not reach the normal player UI event path"
+            finally:
+                monitor.stop()
+            assert monitor.thread is None
+            outcomes.append({"outcome": outcome, "direct_detection": with_direct, "result_play_count": len(result_calls), "mixer_started": True, "serialized_playback": True})
+    finally:
+        extension.StateSource = original_source
+        core.AudioPlayer.play = original_play
+    report = {"passed": True, "cases": outcomes, "audio_driver": "dummy"}
+    (Path(app_root) / "diagnostics" / "integration-checks.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    print("Integration checks passed", json.dumps(report))

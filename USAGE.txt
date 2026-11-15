@@ -1,0 +1,50 @@
+Starward Player
+===============
+
+Open StarwardPlayer.exe in this folder, or use the installed NEW_SWplayer.exe.
+Monitoring starts automatically. Use the existing Rank/Casual/Custom buttons
+to choose the mode you are playing, just as in the original player.
+
+The Traditional Chinese (Taiwan) sidebar shows "已連線" after connecting to Starward.
+Victory/defeat music is selected when the game reports final stock depletion.
+The later log result does not restart that music. Other playlists continue
+to use the original player's log detection.
+
+Keep only one music player running. Close the original NEW_SWplayer before
+using this version. This launcher does not start or control the game.
+
+Your existing playlists and settings were copied into profile/ on first run.
+Changes in this version are saved in that profile. The original settings are
+also backed up there. Music files continue to be read from their original
+locations; they have not been copied or edited.
+
+The original NEW-SWplayer installation is required. Its location is recorded
+in original-player.txt. This extension loads the installed player's runtime,
+modules, and assets locally. This source repository contains the extension;
+the original packaged application and runtime must be obtained separately.
+
+Direct detection currently supports the inspected Steam game build. It reads
+game state without injecting code or modifying game files. Startup checks
+the game binary fingerprint and the required runtime field layouts. If direct
+detection cannot attach, the player continues with its normal log results.
+
+The transition fade is disabled for direct result cues. Audio files retain
+their existing opening silence.
+
+Diagnostics are kept in diagnostics/events.jsonl and diagnostics/launcher.log.
+The silent engine checks are recorded in diagnostics/integration-checks.json.
+Those tests use SDL's dummy audio output and do not play through your speakers.
+
+Build and checks (for development)
+----------------------------------
+Run Build.ps1 with PowerShell to rebuild the local launcher. It uses Windows'
+.NET Framework compiler and requires no separately downloaded Python runtime.
+The companion Python files must remain beside the launcher.
+
+StarwardPlayer.Diagnostics.exe --self-test
+StarwardPlayer.Diagnostics.exe --check-ui
+python -m unittest discover -s . -p 'test_*.py' -v
+
+The --self-test checks actual installed-player playback for an early victory,
+an early defeat, duplicate suppression, and log-only fallback. It is silent.
+The --check-ui check opens the player briefly, starts monitoring, and closes.
