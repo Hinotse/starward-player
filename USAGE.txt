@@ -10,6 +10,11 @@ Victory/defeat music is selected when the game reports final stock depletion.
 The later log result does not restart that music. Other playlists continue
 to use the original player's log detection.
 
+In Playlists > Battle, Random Selection chooses one song for each match.
+It is enabled by default and uses every song before reshuffling. The selected
+song keeps its loop setting throughout that match. Turn random selection off
+to use playlist order instead. Songs do not automatically advance mid-match.
+
 Keep only one music player running. Close the original NEW_SWplayer before
 using this version. The companion StarwardWithBGM.exe starts the game and
 player together, then the player saves its settings and exits with the game.

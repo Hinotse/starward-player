@@ -51,6 +51,7 @@ class PlayerWindow:
         self.legacy_gui = legacy_gui
         self.config = config
         self.config["monitor_mode"] = "auto"
+        self.config.setdefault("battle_shuffle", True)
         self.config_path = Path(config_path)
         self.preview = preview
         self.closed = False
@@ -268,6 +269,11 @@ class PlayerWindow:
         self.list_heading.grid(row=0, column=0, sticky="w")
         self.loop_var = tk.BooleanVar()
         tk.Checkbutton(heading, text="循環播放", variable=self.loop_var, command=self.change_loop, bg=PANEL, fg=MUTED, activebackground=PANEL, activeforeground=TEXT, selectcolor=INPUT, bd=0, highlightthickness=0).grid(row=0, column=1)
+        self.shuffle_var = tk.BooleanVar(value=self.config.get("battle_shuffle", True))
+        self.shuffle_check = tk.Checkbutton(heading, text="隨機選曲", variable=self.shuffle_var, command=self.change_shuffle,
+                                           bg=PANEL, fg=ACCENT, activebackground=PANEL, activeforeground=TEXT,
+                                           selectcolor=INPUT, bd=0, highlightthickness=0)
+        self.shuffle_check.grid(row=0, column=2, padx=(10, 0))
         self.list_description = self.text(content, "", 9, MUTED)
         self.list_description.grid(row=1, column=0, sticky="w", pady=(5, 14))
         toolbar = tk.Frame(content, bg=PANEL)
@@ -417,6 +423,12 @@ class PlayerWindow:
         self.selected_state = state
         self.list_heading.configure(text=LABELS[state])
         description = next(d for k, _, d in STATES if k == state)
+        if state == "IN_GAME":
+            description = "每場對戰隨機選一首" if self.config.get("battle_shuffle", True) else "每場對戰依清單順序選一首"
+            self.shuffle_var.set(self.config.get("battle_shuffle", True))
+            self.shuffle_check.grid()
+        else:
+            self.shuffle_check.grid_remove()
         self.list_description.configure(text=f"{description} · {len(self._files())} 首曲目")
         self.loop_var.set(self.config["tracks"][state].get("loop", False))
         for key, button in self.category_buttons.items():
@@ -447,6 +459,11 @@ class PlayerWindow:
     def change_loop(self):
         self.config["tracks"][self.selected_state]["loop"] = self.loop_var.get()
         self._playlist_changed()
+
+    def change_shuffle(self):
+        self.config["battle_shuffle"] = self.shuffle_var.get()
+        self._playlist_changed()
+        self._activity("對戰配樂已設為隨機選曲" if self.shuffle_var.get() else "對戰配樂已設為清單順序")
 
     def add_files(self):
         files = filedialog.askopenfilenames(parent=self.root, title="加入歌曲", filetypes=[("音訊檔案", "*.mp3 *.ogg *.wav"), ("所有檔案", "*.*")])
@@ -621,7 +638,8 @@ class PlayerWindow:
                 self.footer_title.configure(text=self._short(track.title, 21))
             label = LABELS.get(track.state, "手動播放")
             self.now_badge.configure(text="目前播放  /  "+label)
-            self.now_detail.configure(text=MODE_LABELS.get(getattr(self.monitor, "detected_mode", None), "自動偵測遊戲進度")+" · "+("循環播放" if track.loop else "單次播放"))
+            order = " · 每場隨機選曲" if track.state == "IN_GAME" and self.config.get("battle_shuffle", True) else ""
+            self.now_detail.configure(text=MODE_LABELS.get(getattr(self.monitor, "detected_mode", None), "自動偵測遊戲進度")+order+" · "+("循環播放" if track.loop else "單次播放"))
             self.footer_state.configure(text=label+(" · 已暫停" if player.paused else ""))
             duration = self.durations.get(identity)
             if identity not in self.durations:

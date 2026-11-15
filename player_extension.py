@@ -9,6 +9,7 @@ import time
 from result_gate import ResultGate
 from state_source import StateSource
 from automatic_flow import MatchModeObserver, install_automatic_flow
+from battle_music import choose_battle_track
 
 
 def install(core, gui, player_root, app_root, event_filename="events.jsonl"):
@@ -41,7 +42,7 @@ def install(core, gui, player_root, app_root, event_filename="events.jsonl"):
             output.write(json.dumps(payload) + "\n")
 
     def play_state(monitor, state, instant=False):
-        track = monitor.playlist_manager.choose(state)
+        track = choose_battle_track(monitor) if state == "IN_GAME" else monitor.playlist_manager.choose(state)
         if not track or not track.path.is_file():
             return False
         fade = monitor.player.crossfade_ms
@@ -93,6 +94,7 @@ def install(core, gui, player_root, app_root, event_filename="events.jsonl"):
                                 monitor.player._current = None
                                 play_state(monitor, state)
                             elif command == "reload":
+                                monitor.config = value
                                 monitor.reload_playlists(value)
                             elif command == "configure":
                                 monitor.config = value
@@ -129,14 +131,21 @@ def install(core, gui, player_root, app_root, event_filename="events.jsonl"):
                         if match_mode.observe(line):
                             monitor.detected_mode = match_mode.mode
                             record("match_mode_detected", mode=match_mode.mode)
+                        previous_phase = monitor.detector.phase
                         state = monitor.detector.feed(line)
                         if not state:
+                            continue
+                        if state == "IN_GAME" and previous_phase == "IN_GAME":
+                            # Reconnect/duplicate GO notifications belong to the
+                            # same match. Do not pick another song or rearm cues.
                             continue
                         if state == "LOBBY":
                             match_mode.reset()
                             monitor.detected_mode = None
                         if state in ("LOADING", "IN_GAME"):
                             gate.new_log_battle()
+                        if state == "IN_GAME":
+                            monitor.player._current = None
                         if gate.allows_result(state):
                             if play_state(monitor, state):
                                 gate.played(state)

@@ -17,7 +17,7 @@ def run(core, extension, original_config, app_root):
 
     def observe_play(player, track):
         original_play(player, track)
-        play_calls.append((track.state, threading.get_ident(), player.playing, player.crossfade_ms))
+        play_calls.append((track.state, threading.get_ident(), player.playing, player.crossfade_ms, str(track.path)))
 
     core.AudioPlayer.play = observe_play
     try:
@@ -111,9 +111,71 @@ def run(core, extension, original_config, app_root):
                 monitor.stop()
             assert monitor.thread is None
             outcomes.append({"mode": mode, "outcome": outcome, "direct_detection": with_direct, "result_play_count": len(result_calls), "mixer_started": True, "serialized_playback": True})
+        battle_order = check_battle_order(core, extension, original_config, app_root, play_calls)
     finally:
         extension.StateSource = original_source
         core.AudioPlayer.play = original_play
-    report = {"passed": True, "cases": outcomes, "audio_driver": "dummy"}
+    report = {"passed": True, "cases": outcomes, "battle_order_checks": battle_order, "audio_driver": "dummy"}
     (Path(app_root) / "diagnostics" / "integration-checks.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print("Integration checks passed", json.dumps(report))
+
+
+def check_battle_order(core, extension, original_config, app_root, play_calls):
+    results = []
+    files = original_config["tracks"]["IN_GAME"]["files"][:3]
+    assert len(files) >= 2, "Shuffle checks need at least two battle songs"
+    matches = len(files)+1
+    log_path = Path(app_root)/"diagnostics"/"test-battle-order.txt"
+
+    class EmptySource:
+        def __init__(self, config, notify):
+            pass
+        def poll(self, now=None):
+            return []
+        def close(self):
+            pass
+
+    extension.StateSource = EmptySource
+    for shuffle in (True, False):
+        config = copy.deepcopy(original_config)
+        config["battle_shuffle"] = shuffle
+        config["crossfade_ms"] = 0
+        config["poll_interval_sec"] = .01
+        config["tracks"]["IN_GAME"]["files"] = files
+        monitor = core.LogBgmMonitor(config, dry_run=False, base_dir=Path(app_root)/"profile")
+        finished = threading.Event()
+        step = [0]
+
+        class BattleTailer:
+            def poll(self):
+                if step[0] >= matches:
+                    finished.set()
+                    return []
+                lines = []
+                if step[0]:
+                    lines += ["ON BATTLE END PUSH", "ON BATTLE RESULT PUSH",
+                              "upload sdk battle player "+config["player_name"]+" SubChannelId:364 ChannelAccName: ChannelAccId:0 Result:Win",
+                              "Load State StateLobby"]
+                lines += ["[UI_LOG] PageBattleLoading.prefab IsShow:True", "ON GAME START", "ON GAME START"]
+                step[0] += 1
+                return [("Test", log_path, line) for line in lines]
+            def reset(self):
+                pass
+
+        monitor.tailer = BattleTailer()
+        start = len(play_calls)
+        monitor.start()
+        try:
+            assert finished.wait(5), "Battle selection checks did not complete"
+            songs = [call[4] for call in play_calls[start:] if call[0] == "IN_GAME"]
+            assert len(songs) == matches, "Repeated start notification changed battle music"
+            if shuffle:
+                assert set(songs[:len(files)]) == set(files), songs
+                assert all(a != b for a, b in zip(songs, songs[1:])), songs
+            else:
+                assert songs == files+[files[0]], songs
+            results.append({"shuffle": shuffle, "matches": matches, "one_song_per_match": True,
+                            "duplicate_start_ignored": True, "ordering_verified": True})
+        finally:
+            monitor.stop()
+    return results

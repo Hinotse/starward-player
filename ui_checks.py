@@ -43,7 +43,24 @@ def run(window, app_root):
         assert saved["ui_language"] == "zh-TW"
         checks.append("Traditional Chinese Taiwan settings persist")
         window.show("playlists")
+        window.select_category("IN_GAME")
+        window.root.update_idletasks()
+        assert window.shuffle_check.winfo_ismapped()
+        original_shuffle = window.config.get("battle_shuffle", True)
+        for value in (False, True):
+            window.shuffle_var.set(value)
+            window.change_shuffle()
+            saved = json.loads(window.config_path.read_text(encoding="utf-8"))
+            assert saved["battle_shuffle"] is value
+            pump_until(lambda v=value: window.monitor.config.get("battle_shuffle") is v,
+                       "Battle shuffle preference reaches the playback worker")
+        window.shuffle_var.set(original_shuffle)
+        window.change_shuffle()
+        checks.append("Battle random selection switch persists and applies")
         window.select_category("MATCHING")
+        window.root.update_idletasks()
+        assert not window.shuffle_check.winfo_ismapped()
+        checks.append("Random battle selection control is hidden for other playlists")
         initial = window._files()
         example = window._files("IN_GAME")[0]
         window.add_paths([example, example])
