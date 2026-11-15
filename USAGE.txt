@@ -11,7 +11,11 @@ The later log result does not restart that music. Other playlists continue
 to use the original player's log detection.
 
 Keep only one music player running. Close the original NEW_SWplayer before
-using this version. This launcher does not start or control the game.
+using this version. The companion StarwardWithBGM.exe starts the game and
+player together, then the player saves its settings and exits with the game.
+
+Steam launch options (replace with your actual path):
+"C:\Games\StarWings\NEW_SWplayer\StarwardWithBGM.exe" %command%
 
 Your existing playlists and settings were copied into profile/ on first run.
 Changes in this version are saved in that profile. The original settings are

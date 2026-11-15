@@ -168,6 +168,14 @@ try:
             else:
                 from modern_ui import PlayerWindow
                 window = PlayerWindow(core, gui, config, profile_config, dry_run="--dry-run" in sys.argv, preview=preview)
+            lifecycle = None
+            if not preview and "--check-ui" not in sys.argv:
+                from game_lifecycle import GameLifecycle
+                game_pid = None
+                if "--game-pid" in sys.argv:
+                    game_pid = int(sys.argv[sys.argv.index("--game-pid")+1])
+                lifecycle = GameLifecycle(window, APP_ROOT, sys.executable, config, game_pid)
+                lifecycle.start()
             if "--check-ui" in sys.argv:
                 def finish_ui_check():
                     try:
@@ -187,6 +195,8 @@ try:
                     if not report.get("passed"):
                         raise RuntimeError("Interface checks failed: " + report.get("error", "unknown error"))
             finally:
+                if lifecycle:
+                    lifecycle.close()
                 if getattr(window, "monitor", None):
                     window.monitor.stop()
 except BaseException:

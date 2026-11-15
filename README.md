@@ -12,6 +12,7 @@ Starward（星之翼）的 Windows 配樂播放器介面與即時勝敗擴充功
 - 即時勝敗偵測與後續重複通知過濾。
 - OBS 曲名與播放狀態文字輸出。
 - 自動開始監聽，依遊戲事件自動適應排位、休閒與自訂對戰，無須手動選擇模式。
+- 隨遊戲啟動播放器，遊戲關閉時儲存設定並自動結束播放器。
 - 介面不提供迷你播放器。
 
 ## 必要條件
@@ -33,11 +34,23 @@ Starward（星之翼）的 Windows 配樂播放器介面與即時勝敗擴充功
 .\Install.ps1 -Destination 'C:\Games\StarWings\NEW_SWplayer'
 ```
 
-請將安裝位置改為自己的 NEW-SWplayer 資料夾，並先關閉播放器。安裝程式會備份原有程式、保留播放清單，並將原始封裝程式另存為 `NEW_SWplayer.original.exe`。
+請將安裝位置改為自己的 NEW-SWplayer 資料夾，並先關閉遊戲與播放器。安裝程式會備份原有程式、保留播放清單，並將原始封裝程式另存為 `NEW_SWplayer.original.exe`。
 
 安裝後仍使用原路徑的 `NEW_SWplayer.exe`，現有捷徑與遊戲啟動器可繼續使用。獨立建置的啟動器名稱為 `StarwardPlayer.exe`。
 
-需要還原時，關閉播放器並執行備份資料夾中的 `Restore.ps1`。
+需要還原時，關閉遊戲與播放器，並執行備份資料夾中的 `Restore.ps1`。
+
+### 與 Steam 遊戲一起啟動與關閉
+
+在 Steam 的 Starward「內容 → 一般 → 啟動選項」填入下列內容，並替換為實際安裝路徑：
+
+```text
+"C:\Games\StarWings\NEW_SWplayer\StarwardWithBGM.exe" %command%
+```
+
+之後從 Steam 啟動遊戲，播放器便會一起開啟；遊戲結束後，播放器會儲存設定並自動關閉。若播放器原本已開啟，也會連接到這次遊戲，不會另開一個播放器。原本已使用此啟動器的安裝會直接套用新版行為。
+
+直接手動開啟播放器仍可在遊戲啟動前編輯播放清單。這項整合不需要 Windows 開機常駐程式。
 
 ## 相容性
 
@@ -75,6 +88,8 @@ Copy-Item original-archive.example.txt original-archive.txt
 | 檔案 | 用途 |
 | --- | --- |
 | `Host.cs` | 使用既有 runtime 的 Windows 啟動器 |
+| `GameLauncher.cs` | 隨遊戲啟動播放器、轉送遊戲參數與結束通知 |
+| `game_lifecycle.py` | 遊戲程序生命週期與正常關閉處理 |
 | `bootstrap.py` | 載入原播放器並啟用新介面 |
 | `modern_ui.py` | 深色台灣繁體中文介面 |
 | `player_extension.py` | 播放執行緒、控制指令與即時結果整合 |
@@ -85,6 +100,8 @@ Copy-Item original-archive.example.txt original-archive.txt
 | `result_gate.py` | 防止同場結算重複播放 |
 
 `runtime_inspector.py` 的選用反組譯命令需要 `pefile` 和 `capstone`；一般播放與其他測試不需要這兩個套件。
+
+`python launcher_checks.py` 會使用獨立、短暫的測試程式檢查啟動與關閉、既有播放器重用、避免重複程序，以及遊戲參數的正確轉送，不會啟動真正的遊戲。
 
 ## English overview
 

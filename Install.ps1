@@ -17,6 +17,10 @@ foreach ($process in $running) {
         throw 'Close the music player before installing. The game can stay open.'
     }
 }
+$activeCompanion = Get-Process -Name StarwardWithBGM -ErrorAction SilentlyContinue | Where-Object {
+    $_.Path -eq (Join-Path $destinationFolder 'StarwardWithBGM.exe')
+}
+if ($activeCompanion) { throw 'Close Starward before updating its companion launcher.' }
 
 $backupFolder = Join-Path $destinationFolder ('Backup-before-instant-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 New-Item -ItemType Directory -Path $backupFolder | Out-Null
@@ -27,7 +31,7 @@ if (-not (Test-Path -LiteralPath $backendPath)) {
     Copy-Item -LiteralPath $mainPath -Destination $backendPath
 }
 
-$supportFiles = @('bootstrap.py','player_extension.py','state_source.py','result_gate.py','runtime_inspector.py','outcome_observer.py','integration_checks.py','modern_ui.py','ui_checks.py','automatic_flow.py')
+$supportFiles = @('bootstrap.py','player_extension.py','state_source.py','result_gate.py','runtime_inspector.py','outcome_observer.py','integration_checks.py','modern_ui.py','ui_checks.py','automatic_flow.py','game_lifecycle.py')
 foreach ($filename in $supportFiles) {
     $targetPath = Join-Path $destinationFolder $filename
     if (Test-Path -LiteralPath $targetPath) { Copy-Item -LiteralPath $targetPath -Destination (Join-Path $backupFolder $filename) }
@@ -62,6 +66,12 @@ if (-not (Test-Path -LiteralPath $profileFolder)) {
 Set-Content -LiteralPath (Join-Path $destinationFolder 'original-player.txt') -Value '.' -Encoding utf8
 Set-Content -LiteralPath (Join-Path $destinationFolder 'original-archive.txt') -Value 'NEW_SWplayer.original.exe' -Encoding utf8
 Copy-Item -LiteralPath (Join-Path $sourceFolder 'StarwardPlayer.exe') -Destination $mainPath -Force
+foreach ($filename in @('StarwardWithBGM.exe','StarwardWithBGM.cs')) {
+    $existing = Join-Path $destinationFolder $filename
+    if (Test-Path -LiteralPath $existing) { Copy-Item -LiteralPath $existing -Destination (Join-Path $backupFolder $filename) }
+}
+Copy-Item -LiteralPath (Join-Path $sourceFolder 'StarwardWithBGM.exe') -Destination (Join-Path $destinationFolder 'StarwardWithBGM.exe') -Force
+Copy-Item -LiteralPath (Join-Path $sourceFolder 'GameLauncher.cs') -Destination (Join-Path $destinationFolder 'StarwardWithBGM.cs') -Force
 
 $installedReadme = @'
 Starward Player
@@ -69,6 +79,7 @@ Starward Player
 
 Open NEW_SWplayer.exe as usual. The existing Steam game launcher also opens
 this updated version automatically. Monitoring starts automatically.
+When the game closes, the player saves its settings and closes too.
 
 The Taiwan Traditional Chinese interface shows "已連線" after connecting to Starward.
 Victory/defeat music uses the game's earlier final-knockout result. The later
@@ -82,7 +93,7 @@ The updated launcher needs the original packaged program and runtime to work.
 
 A Backup-before-instant-* folder contains the previous executable and a
 Restore.ps1 script. Close the music player before running that restore script.
-The game can stay open while restoring.
+Close Starward as well when restoring the companion launcher.
 
 diagnostics/events.jsonl records direct outcomes and suppressed duplicate
 results. Direct state detection targets the currently inspected Steam build;
@@ -97,7 +108,7 @@ $manifest = [ordered]@{
     backup_folder = $backupFolder
     launcher_sha256 = (Get-FileHash -LiteralPath $mainPath -Algorithm SHA256).Hash
     backend_sha256 = (Get-FileHash -LiteralPath $backendPath -Algorithm SHA256).Hash
-    old_steam_launcher_unchanged = (Join-Path $destinationFolder 'StarwardWithBGM.exe')
+    game_companion_launcher = (Join-Path $destinationFolder 'StarwardWithBGM.exe')
 }
 $manifest | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $destinationFolder 'instant-results-install.json') -Encoding utf8
 $restore = @'
@@ -106,6 +117,8 @@ $installFolder = Split-Path -Parent $PSScriptRoot
 $targetExe = Join-Path $installFolder 'NEW_SWplayer.exe'
 $active = Get-Process -Name NEW_SWplayer -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $targetExe }
 if ($active) { throw 'Close the music player before restoring. The game can stay open.' }
+$companion = Get-Process -Name StarwardWithBGM -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Join-Path $installFolder 'StarwardWithBGM.exe') }
+if ($companion) { throw 'Close Starward before restoring its companion launcher.' }
 Get-ChildItem -LiteralPath $PSScriptRoot -File | Where-Object { $_.Name -notin @('Restore.ps1','new_swplayer_config.json') } | ForEach-Object {
     Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $installFolder $_.Name) -Force
 }
