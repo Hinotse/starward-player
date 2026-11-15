@@ -21,10 +21,18 @@ def run(core, extension, original_config, app_root):
 
     core.AudioPlayer.play = observe_play
     try:
-        for outcome, with_direct in [("victory", True), ("defeat", True), ("victory", False)]:
+        scenarios = [
+            ("casual", "victory", True, ["UpdateMatchDataInGamePush State:Matching Type:Normal_2v2", "State:Confirmed"]),
+            ("rank", "defeat", True, ["UpdateMatchDataInGamePush State:Matching Type:Rank_2v2", "State:Confirmed", "[UI_LOG] PageBattleBanPick2V2.prefab IsShow:True"]),
+            ("custom", "victory", False, ["[UI_LOG] PageCustomRoom.prefab IsShow:True", "[UI_LOG] PageBattleBanPick1V1.prefab IsShow:True"]),
+        ]
+        for mode, outcome, with_direct, prefix in scenarios:
             config = copy.deepcopy(original_config)
             config["poll_interval_sec"] = 0.02
             config["crossfade_ms"] = 0
+            # Deliberately retain an old saved setting; automatic flows must
+            # still accept ranked BAN and direct custom-room transitions.
+            config["monitor_mode"] = "casual"
             received = []
             monitor = core.LogBgmMonitor(config, on_event=received.append, dry_run=False, base_dir=Path(app_root) / "profile")
             original_stop = monitor.stop_event
@@ -44,7 +52,7 @@ def run(core, extension, original_config, app_root):
                     elapsed = time.monotonic()-begin
                     if stage[0] == 0:
                         stage[0] = 1
-                        return [("Test", log_path, "ON GAME START")]
+                        return [("Test", log_path, line) for line in prefix + ["[UI_LOG] PageBattleLoading.prefab IsShow:True", "ON GAME START"]]
                     if stage[0] == 1 and elapsed > 0.12:
                         stage[0] = 2
                         return [("Test", log_path, "ON BATTLE END PUSH"),
@@ -95,10 +103,14 @@ def run(core, extension, original_config, app_root):
                 assert result_calls[0][3] == 0
                 assert len({call[1] for call in calls}) == 1, "Audio playback used multiple worker threads"
                 assert any(event.state == state for event in received), "Result did not reach the normal player UI event path"
+                assert monitor.detected_mode == mode, (mode, monitor.detected_mode)
+                phases = [event.state for event in received]
+                assert "LOADING" in phases and "IN_GAME" in phases
+                assert ("BAN" in phases) == (mode in ("rank", "custom")), phases
             finally:
                 monitor.stop()
             assert monitor.thread is None
-            outcomes.append({"outcome": outcome, "direct_detection": with_direct, "result_play_count": len(result_calls), "mixer_started": True, "serialized_playback": True})
+            outcomes.append({"mode": mode, "outcome": outcome, "direct_detection": with_direct, "result_play_count": len(result_calls), "mixer_started": True, "serialized_playback": True})
     finally:
         extension.StateSource = original_source
         core.AudioPlayer.play = original_play

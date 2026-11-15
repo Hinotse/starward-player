@@ -8,12 +8,14 @@ import time
 
 from result_gate import ResultGate
 from state_source import StateSource
+from automatic_flow import MatchModeObserver, install_automatic_flow
 
 
 def install(core, gui, player_root, app_root, event_filename="events.jsonl"):
     if getattr(core.LogBgmMonitor, "_direct_extension_installed", False):
         return
     original_run = core.LogBgmMonitor._run
+    install_automatic_flow(core)
     app_root = Path(app_root)
     event_path = app_root / "diagnostics" / event_filename
     status = {"text": "Waiting for Starward", "code": "waiting"}
@@ -60,6 +62,8 @@ def install(core, gui, player_root, app_root, event_filename="events.jsonl"):
     def run(monitor):
         gate = ResultGate()
         source = StateSource(monitor.config, record)
+        match_mode = MatchModeObserver()
+        monitor.detected_mode = None
         next_log = 0.0
         commands = getattr(monitor, "direct_commands", None)
         listening = getattr(monitor, "direct_listening", True)
@@ -97,7 +101,7 @@ def install(core, gui, player_root, app_root, event_filename="events.jsonl"):
                                 monitor.player.crossfade_ms = int(value.get("crossfade_ms", 600))
                                 monitor.detector.set_player_name(value.get("player_name", ""))
                                 monitor.detector.set_player_name_2(value.get("player_name_2", ""))
-                                monitor.detector.monitor_mode = value.get("monitor_mode", "casual")
+                                monitor.detector.monitor_mode = "auto"
                                 monitor.tailer.sources = core._load_log_sources(value)
                                 monitor.tailer.reset()
                                 monitor._last_event_path = None
@@ -119,10 +123,18 @@ def install(core, gui, player_root, app_root, event_filename="events.jsonl"):
                     for source_name, path, line in monitor.tailer.poll():
                         if monitor._last_event_path != path:
                             monitor.detector.reset()
+                            match_mode = MatchModeObserver()
+                            monitor.detected_mode = None
                             monitor._last_event_path = path
+                        if match_mode.observe(line):
+                            monitor.detected_mode = match_mode.mode
+                            record("match_mode_detected", mode=match_mode.mode)
                         state = monitor.detector.feed(line)
                         if not state:
                             continue
+                        if state == "LOBBY":
+                            match_mode.reset()
+                            monitor.detected_mode = None
                         if state in ("LOADING", "IN_GAME"):
                             gate.new_log_battle()
                         if gate.allows_result(state):

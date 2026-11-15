@@ -11,7 +11,8 @@ Starward（星之翼）的 Windows 配樂播放器介面與即時勝敗擴充功
 - 歌曲與資料夾匯入、檔案拖曳、試聽、暫停、下一首、音量與循環播放。
 - 即時勝敗偵測與後續重複通知過濾。
 - OBS 曲名與播放狀態文字輸出。
-- 自動開始監聽；介面不提供迷你播放器。
+- 自動開始監聽，依遊戲事件自動適應排位、休閒與自訂對戰，無須手動選擇模式。
+- 介面不提供迷你播放器。
 
 ## 必要條件
 
@@ -77,6 +78,7 @@ Copy-Item original-archive.example.txt original-archive.txt
 | `bootstrap.py` | 載入原播放器並啟用新介面 |
 | `modern_ui.py` | 深色台灣繁體中文介面 |
 | `player_extension.py` | 播放執行緒、控制指令與即時結果整合 |
+| `automatic_flow.py` | 自動辨識對戰流程與遊戲模式 |
 | `state_source.py` | 連接遊戲程序與讀取結果 |
 | `outcome_observer.py` | 結果判斷及獨立觀察工具 |
 | `runtime_inspector.py` | 唯讀 runtime 資訊讀取 |

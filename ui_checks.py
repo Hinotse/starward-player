@@ -32,6 +32,9 @@ def run(window, app_root):
         assert window.bridge is not None, "Native file drop did not initialize"
         checks.append("Native file drag and drop initializes")
         window.show("overview")
+        assert not hasattr(window, "mode_buttons") and not hasattr(window, "listen_button")
+        assert window.config["monitor_mode"] == "auto"
+        checks.append("Manual mode section is removed and automatic detection is enabled")
         contained(window.cue_RESULT_LOSE, window.views, "Defeat music card at minimum size")
         window.show("settings")
         contained(window.save_button, window.views, "Save settings button at minimum size")

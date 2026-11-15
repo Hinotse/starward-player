@@ -2,8 +2,8 @@ Starward Player
 ===============
 
 Open StarwardPlayer.exe in this folder, or use the installed NEW_SWplayer.exe.
-Monitoring starts automatically. Use the existing Rank/Casual/Custom buttons
-to choose the mode you are playing, just as in the original player.
+Monitoring starts automatically and follows the game's event sequence for
+ranked, casual and custom matches without a manual mode selector.
 
 The Traditional Chinese (Taiwan) sidebar shows "已連線" after connecting to Starward.
 Victory/defeat music is selected when the game reports final stock depletion.

@@ -8,6 +8,7 @@ import json
 import queue
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
+from automatic_flow import MODE_LABELS
 
 
 BG = "#0d131b"
@@ -34,8 +35,6 @@ STATES = [
     ("RESULT_LOSE", "敗北", "最後一次擊倒後播放一次"),
 ]
 LABELS = {key: label for key, label, _ in STATES}
-MODES = [("rank", "排位對戰"), ("casual", "休閒對戰"), ("custom", "自訂對戰")]
-MODE_LABELS = dict(MODES)
 AUDIO_TYPES = {".mp3", ".ogg", ".wav"}
 
 
@@ -51,6 +50,7 @@ class PlayerWindow:
         self.core = core
         self.legacy_gui = legacy_gui
         self.config = config
+        self.config["monitor_mode"] = "auto"
         self.config_path = Path(config_path)
         self.preview = preview
         self.closed = False
@@ -199,7 +199,7 @@ class PlayerWindow:
     def _overview(self):
         page = self.overview
         page.columnconfigure(0, weight=1)
-        page.rowconfigure(2, weight=1)
+        page.rowconfigure(1, weight=1)
         now = self.card(page)
         now.grid(row=0, column=0, sticky="ew", pady=(0, 16))
         now.columnconfigure(1, weight=1)
@@ -223,23 +223,8 @@ class PlayerWindow:
         self.progress_canvas.bind("<Configure>", lambda _: self._draw_progress())
         self.duration_label = self.text(progress, "--:--", 9, MUTED)
         self.duration_label.grid(row=0, column=2, padx=(12, 0))
-        auto = self.card(page)
-        auto.grid(row=1, column=0, sticky="ew", pady=(0, 16))
-        auto.columnconfigure(0, weight=1)
-        self.text(auto, "自動切換", 12, TEXT, True).grid(row=0, column=0, sticky="w")
-        self.listen_button = self.button(auto, "暫停自動切換", self.toggle_listening, small=True)
-        self.listen_button.grid(row=0, column=1, sticky="e")
-        modes = tk.Frame(auto, bg=PANEL)
-        modes.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(15, 10))
-        self.mode_buttons = {}
-        for index, (mode, label) in enumerate(MODES):
-            modes.columnconfigure(index, weight=1)
-            button = self.button(modes, label, lambda m=mode: self.set_mode(m))
-            button.grid(row=0, column=index, sticky="ew", padx=(0, 8 if index < 2 else 0))
-            self.mode_buttons[mode] = button
-        self.text(auto, "勝敗音樂會在最後一次擊倒後觸發。", 9, MUTED).grid(row=2, column=0, columnspan=2, sticky="w")
         bottom = tk.Frame(page, bg=BG)
-        bottom.grid(row=2, column=0, sticky="nsew")
+        bottom.grid(row=1, column=0, sticky="nsew")
         bottom.columnconfigure(0, weight=1)
         bottom.columnconfigure(1, weight=1)
         cues = self.card(bottom)
@@ -259,7 +244,6 @@ class PlayerWindow:
         self.text(recent, "最近動態", 12, TEXT, True).pack(anchor="w", pady=(0, 10))
         self.history_label = self.text(recent, "等待遊戲開始", 9, MUTED, justify="left", anchor="nw")
         self.history_label.pack(fill="both", expand=True)
-        self._update_modes()
 
     def _playlists(self):
         page = self.playlists_view
@@ -416,22 +400,6 @@ class PlayerWindow:
         self.listening = not self.listening
         self.command("listening", self.listening)
         self._activity("已開始自動切換" if self.listening else "已暫停自動切換")
-        self._update_modes()
-
-    def set_mode(self, mode):
-        if self.config.get("monitor_mode") == mode:
-            return
-        self.config["monitor_mode"] = mode
-        self._save()
-        self.command("configure", copy.deepcopy(self.config))
-        self._update_modes()
-        self._activity("已切換至"+MODE_LABELS[mode])
-
-    def _update_modes(self):
-        mode = self.config.get("monitor_mode", "casual")
-        for key, button in self.mode_buttons.items():
-            button.configure(bg=ACCENT_BG if key == mode else HOVER, fg=ACCENT if key == mode else TEXT)
-        self.listen_button.configure(text="暫停自動切換" if self.listening else "開始自動切換")
 
     def show(self, view):
         self.view = view
@@ -653,7 +621,7 @@ class PlayerWindow:
                 self.footer_title.configure(text=self._short(track.title, 21))
             label = LABELS.get(track.state, "手動播放")
             self.now_badge.configure(text="目前播放  /  "+label)
-            self.now_detail.configure(text=MODE_LABELS.get(self.config.get("monitor_mode"), "休閒對戰")+" · "+("循環播放" if track.loop else "單次播放"))
+            self.now_detail.configure(text=MODE_LABELS.get(getattr(self.monitor, "detected_mode", None), "自動偵測遊戲進度")+" · "+("循環播放" if track.loop else "單次播放"))
             self.footer_state.configure(text=label+(" · 已暫停" if player.paused else ""))
             duration = self.durations.get(identity)
             if identity not in self.durations:
