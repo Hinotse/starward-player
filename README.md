@@ -4,6 +4,12 @@ Starward（星之翼）的 Windows 配樂播放器介面與即時勝敗擴充功
 
 在遊戲回報最後一次擊倒、隊伍剩餘分數歸零時，選擇正確的勝利或敗北配樂；後續的一般結算通知不會重新播放同一段音樂。
 
+## 下載 Windows 版本
+
+前往 [GitHub Releases](https://github.com/Hinotse/starward-player/releases/latest) 下載 `StarwardPlayer-v…-win-x64.zip`，完整解壓縮後依 `INSTALL.txt` 安裝，不需要自行建置。
+
+下載包仍需要另外取得的 NEW-SWplayer Ver1.3 原始程式與 runtime。每次發佈另附 `SHA256SUMS.txt`，ZIP 內的 `release-manifest.json` 記錄版本、來源提交及各檔案指紋。
+
 ## 功能
 
 - 播放總覽、分階段播放清單與偏好設定。
@@ -85,6 +91,8 @@ Copy-Item original-archive.example.txt original-archive.txt
 請先在既有播放器設定可播放的對戰、勝利與敗北歌曲。`--self-test` 透過實際播放器引擎與靜音輸出，檢查勝利、敗北、重複通知過濾與一般偵測備援。`--check-ui` 使用獨立測試設定，檢查介面、播放控制、播放清單與 OBS 輸出。
 
 一般使用者建議直接使用安裝流程，由安裝程式產生本機路徑設定。
+
+發佈維護者可在乾淨的來源提交執行 `.\Package.ps1`，依 `VERSION` 建置 ZIP 與 SHA-256 檢查碼；產物位於 `.artifacts/releases/`。
 
 ## 程式結構
 
