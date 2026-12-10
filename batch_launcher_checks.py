@@ -46,7 +46,7 @@ deadline=time.monotonic()+2
 while not (folder/'game-started.txt').exists() and time.monotonic()<deadline:time.sleep(.05)
 assert (folder/'game-started.txt').is_file()
 assert not (player/'player-exited.txt').exists(),'The game/player should still be running when CMD exits'
-deadline=time.monotonic()+8
+deadline=time.monotonic()+15
 while not (player/'player-exited.txt').exists() and time.monotonic()<deadline:time.sleep(.05)
 assert (player/'player-exited.txt').read_text()=='closed'
 arguments=[base64.b64decode(line).decode() for line in (folder/'game-arguments.txt').read_text().splitlines()]

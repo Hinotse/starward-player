@@ -368,6 +368,12 @@ class PlayerWindow:
         self.settings_note.pack(side="left")
         self.save_button = self.button(actions, "儲存設定", self.save_settings, primary=True)
         self.save_button.pack(side="right")
+        self.licenses_button = self.button(actions, "授權資訊", self.show_licenses, small=True)
+        self.licenses_button.pack(side="right", padx=(0, 8))
+
+    def show_licenses(self):
+        from support_paths import export_licenses
+        os.startfile(str(export_licenses(app_root())))
 
     def _entry(self, parent, variable, **kwargs):
         return tk.Entry(parent, textvariable=variable, bg=INPUT, fg=TEXT, insertbackground=ACCENT, selectbackground=ACCENT_BG, relief="flat", highlightbackground=LINE, highlightcolor=ACCENT, highlightthickness=1, font=(FONT, 10), **kwargs)

@@ -145,10 +145,24 @@ internal static class UpdateHelper
     private static string Target(string path)
     {
         string target = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar);
+        if (Directory.Exists(Path.Combine(target,".git")) || File.Exists(Path.Combine(target,".git")))
+            throw new UpdateFailure("not_installed", "A source checkout cannot be updated in place.");
         if ((!File.Exists(Path.Combine(target, "StarwardPlayer.exe")) && !File.Exists(Path.Combine(target, "NEW_SWplayer.exe"))) ||
-            !File.Exists(Path.Combine(target, "VERSION")))
+            InstalledVersion(target) == null)
             throw new UpdateFailure("not_installed", "Updates require a complete Starward Player folder.");
         return target;
+    }
+
+    private static string InstalledVersion(string target)
+    {
+        try
+        {
+            var info = FileVersionInfo.GetVersionInfo(PlayerPath(target));
+            if (info.ProductName == "Starward Player") return StableVersion(info.ProductVersion);
+        }
+        catch (Exception) { }
+        string marker = Path.Combine(target,"VERSION");
+        return File.Exists(marker) ? StableVersion(File.ReadAllText(marker).Trim()) : null;
     }
 
     private static string PlayerPath(string target)
@@ -166,13 +180,7 @@ internal static class UpdateHelper
     private static string Destination(string name, string target)
     {
         if (name == "StarwardPlayer.exe") return Path.GetFileName(PlayerPath(target));
-        if (name == "StarwardWithBGM.exe" || name == "StarwardPlayer.Updater.exe" || name == "StarwardPlayer.Diagnostics.exe") return name;
-        if (name == "GameLauncher.cs") return "StarwardWithBGM.cs";
-        if (name == "LaunchStarward.bat") return name;
-        if (name == "VERSION") return name;
-        if (name.EndsWith(".py", StringComparison.OrdinalIgnoreCase)) return name;
-        if (name == "README.md" || name == "INSTALL.txt" || name == "NOTICE.txt" || name == "USAGE.txt" ||
-            name == "THIRD_PARTY_NOTICES.txt" || name == "BUNDLED-LICENSES.txt") return "StarwardPlayer." + name;
+        // All other components now live inside the single executable.
         return null;
     }
 
@@ -221,8 +229,7 @@ internal static class UpdateHelper
                 if (DigestFile(output) != hash) throw new UpdateFailure("checksum_mismatch", "A package file did not match its manifest.");
             }
             if (entries.Count != declared.Count+1 || !declared.Contains("StarwardPlayer.exe") ||
-                !declared.Contains("StarwardWithBGM.exe") || !declared.Contains("StarwardPlayer.Updater.exe") ||
-                !declared.Contains("bootstrap.py") || !declared.Contains("modern_ui.py") || !declared.Contains("update_service.py") || !declared.Contains("VERSION"))
+                !declared.Contains("VERSION"))
                 throw new UpdateFailure("invalid_package", "The update is incomplete or contains undeclared files.");
             if (File.ReadAllText(Path.Combine(stage, "VERSION")).Trim() != version)
                 throw new UpdateFailure("invalid_package", "The package version is inconsistent.");
@@ -237,7 +244,9 @@ internal static class UpdateHelper
         var release = ReadJson(releasePath);
         if (Text(release, "repository") != Repository) throw new UpdateFailure("invalid_release", "Unexpected repository.");
         string version = StableVersion(Text(release, "version")), tag = "v"+version;
-        string zipName = "StarwardPlayer-"+tag+"-win-x64.zip";
+        string zipName = Text(release, "zip_name");
+        if (zipName != "StarwardPlayer-"+tag+"-win-x64.zip")
+            throw new UpdateFailure("invalid_release", "Unexpected update package name.");
         string zipUrl = Text(release, "zip_url"), checksumUrl = Text(release, "checksum_url");
         ValidateAssetUrl(zipUrl, tag, zipName); ValidateAssetUrl(checksumUrl, tag, "SHA256SUMS.txt");
         string sums = Utf8.GetString(Download(checksumUrl, 65536));
@@ -337,8 +346,8 @@ internal static class UpdateHelper
                 Thread.Sleep(100);
             }
             if (GameRunning(target)) throw new UpdateFailure("game_running", "The game was reopened before installation.");
-            string installedVersion = Path.Combine(target, "VERSION");
-            if (File.Exists(installedVersion) && new Version(StableVersion(File.ReadAllText(installedVersion).Trim())) >= new Version(version))
+            string installedVersion = InstalledVersion(target);
+            if (installedVersion != null && new Version(installedVersion) >= new Version(version))
                 throw new UpdateFailure("already_current", "This version is already installed.");
             string backup = Path.Combine(target, "Backup-before-update-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N").Substring(0,8));
             Directory.CreateDirectory(backup);
@@ -359,9 +368,16 @@ internal static class UpdateHelper
                 WriteJson(resultPath, new { status = "installing", version = version });
                 foreach (var file in files)
                 {
-                    // Add before copying so a partially written file is restored.
-                    changed.Add(file);
-                    File.Copy(Text(file,"source"), Path.Combine(target,Text(file,"name")), true);
+                    string output = Path.Combine(target,Text(file,"name"));
+                    string pending = Path.Combine(target,".player-update-"+Guid.NewGuid().ToString("N")+".tmp");
+                    try
+                    {
+                        File.Copy(Text(file,"source"), pending, false);
+                        if (File.Exists(output)) File.Replace(pending, output, null);
+                        else File.Move(pending, output);
+                        changed.Add(file);
+                    }
+                    finally { if (File.Exists(pending)) File.Delete(pending); }
                 }
             }
             catch
@@ -405,7 +421,11 @@ internal static class UpdateHelper
             }
             options.TryGetValue("--output", out output);
             if (options.ContainsKey("--check")) WriteJson(output, Check());
-            else if (options.ContainsKey("--status")) WriteJson(output, new { status = "ok", game_running = GameRunning(Target(options["--target"])) });
+            else if (options.ContainsKey("--status"))
+            {
+                string target = Target(options["--target"]);
+                WriteJson(output, new { status = "ok", game_running = GameRunning(target), installed_version = InstalledVersion(target) });
+            }
             else if (options.ContainsKey("--download")) WriteJson(output, Prepare(options["--release"],options["--target"]));
             else if (options.ContainsKey("--apply"))
             {

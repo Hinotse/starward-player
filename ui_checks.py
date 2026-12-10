@@ -38,6 +38,7 @@ def run(window, app_root):
         contained(window.cue_RESULT_LOSE, window.views, "Defeat music card at minimum size")
         window.show("settings")
         contained(window.save_button, window.views, "Save settings button at minimum size")
+        contained(window.licenses_button, window.views, "Bundled license access at minimum size")
         window.save_settings()
         saved = json.loads(window.config_path.read_text(encoding="utf-8"))
         assert saved["ui_language"] == "zh-TW"

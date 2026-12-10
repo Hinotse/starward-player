@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import stat
 import tempfile
 import time
 import unittest
@@ -111,13 +112,20 @@ class UpdateHelperTests(unittest.TestCase):
         self.job = self.target/"profile"/"updates"/"test-job"
         self.job.mkdir(parents=True)
 
-    def package(self, changes=None, extra=None, wrong_hash=False):
+    def package(self, changes=None, extra=None, wrong_hash=False, production=False):
         files = {"StarwardPlayer.exe": b"new-player", "modern_ui.py": b"new-ui", "bootstrap.py": b"new-bootstrap",
                  "StarwardWithBGM.exe": b"new-game-launcher", "StarwardPlayer.Updater.exe": b"new-updater",
                  "update_service.py": b"new-update-service", "VERSION": b"0.3.0"}
+        if production:
+            for name in ("modern_ui.py", "bootstrap.py", "update_service.py"):
+                del files[name]
+            files.update({"LaunchStarward.bat": b"steam launcher", "README.md": b"usage",
+                          "THIRD_PARTY_NOTICES.txt": b"notices", "BUNDLED-LICENSES.txt": b"licenses"})
         files.update(changes or {})
         manifest = {"product": "Starward Player", "platform": "windows-x64", "version": "0.3.0", "files": [
             {"path": name, "sha256": hashlib.sha256(data).hexdigest()} for name, data in files.items()]}
+        if production:
+            manifest["package_format"] = 2
         if wrong_hash:
             manifest["files"][0]["sha256"] = "0"*64
         archive = self.job/"StarwardPlayer-v0.3.0-win-x64.zip"
@@ -150,6 +158,15 @@ class UpdateHelperTests(unittest.TestCase):
         self.assertEqual(0, code, response)
         self.assertEqual("verified", response["status"])
 
+    def test_production_package_needs_no_external_python_files(self):
+        code, response = self.verify(self.package(production=True))
+        self.assertEqual(0, code, response)
+
+    def test_declared_support_files_are_verified_but_never_installed(self):
+        archive = self.package(changes={"unnecessary.py": b"source code"})
+        self.assertEqual(0, self.call("--apply", "--plan", self.plan(archive)))
+        self.assertFalse((self.target/"unnecessary.py").exists())
+
     def test_changed_package_content_is_rejected(self):
         code, response = self.verify(self.package(wrong_hash=True))
         self.assertEqual(1, code)
@@ -174,7 +191,7 @@ class UpdateHelperTests(unittest.TestCase):
         result = json.loads((self.target/"profile/update-status.json").read_text())
         self.assertEqual("installed", result["status"])
         self.assertEqual(b"new-player", (self.target/"NEW_SWplayer.exe").read_bytes())
-        self.assertEqual(b"0.3.0", (self.target/"VERSION").read_bytes())
+        self.assertEqual(b"0.2.0", (self.target/"VERSION").read_bytes())  # Legacy marker is not used by the new executable.
         self.assertEqual(b"old-player", (Path(result["backup"])/"NEW_SWplayer.exe").read_bytes())
         for name, data in personal.items():
             self.assertEqual(data, (self.target/name).read_bytes(), name)
@@ -190,16 +207,22 @@ class UpdateHelperTests(unittest.TestCase):
         self.assertFalse((self.target/"_internal").exists())
         self.assertFalse((self.target/"NEW_SWplayer.exe").exists())
 
-    def test_update_installs_the_relative_steam_batch_launcher(self):
+    def test_update_installs_only_the_bundled_executable(self):
         batch = b'@echo off\r\nstart "" /b "%~dp0StarwardWithBGM.exe" %*\r\n'
         archive = self.package(changes={"LaunchStarward.bat": batch})
         self.assertEqual(0, self.call("--apply", "--plan", self.plan(archive)))
-        self.assertEqual(batch, (self.target/"LaunchStarward.bat").read_bytes())
+        self.assertFalse((self.target/"LaunchStarward.bat").exists())
+        self.assertFalse((self.target/"modern_ui.py").exists())
+        self.assertFalse((self.target/"StarwardPlayer.Updater.exe").exists())
 
-    def test_failed_copy_rolls_back_already_changed_files(self):
-        (self.target/"modern_ui.py").mkdir()  # Deliberate destination conflict after the EXE copy.
+    def test_readonly_destination_preserves_the_existing_executable(self):
         archive = self.package()
-        self.assertEqual(1, self.call("--apply", "--plan", self.plan(archive)))
+        destination = self.target/"NEW_SWplayer.exe"
+        destination.chmod(stat.S_IREAD)
+        try:
+            self.assertEqual(1, self.call("--apply", "--plan", self.plan(archive)))
+        finally:
+            destination.chmod(stat.S_IREAD|stat.S_IWRITE)
         self.assertEqual(b"old-player", (self.target/"NEW_SWplayer.exe").read_bytes())
         self.assertEqual(b"0.2.0", (self.target/"VERSION").read_bytes())
         result = json.loads((self.target/"profile/update-status.json").read_text())

@@ -34,13 +34,20 @@ def diagnostic_config(root):
 
 def main():
     root = app_root()
+    if len(sys.argv) > 1 and sys.argv[1] == "--launch-game":
+        from launch_mode import launch_game
+        executable = Path(sys.executable) if getattr(sys, "frozen", False) else root/"StarwardPlayer.exe"
+        return launch_game(root, executable, sys.argv[2:])
     diagnostic = any(flag in sys.argv for flag in ("--self-test", "--check-ui", "--preview-ui", "--inspect"))
     kernel = C.WinDLL("kernel32", use_last_error=True)
     kernel.CreateMutexW.argtypes = [C.c_void_p, C.c_int, C.c_wchar_p]
     kernel.CreateMutexW.restype = C.c_void_p
     kernel.ReleaseMutex.argtypes = [C.c_void_p]
     kernel.CloseHandle.argtypes = [C.c_void_p]
+    kernel.CreateEventW.argtypes = [C.c_void_p, C.c_int, C.c_int, C.c_wchar_p]
+    kernel.CreateEventW.restype = C.c_void_p
     instance = None
+    running = None
     if not diagnostic:
         instance = kernel.CreateMutexW(None, True, "Local\\StarwardPlayer")
         if not instance:
@@ -48,10 +55,18 @@ def main():
         if C.get_last_error() == 183:
             kernel.CloseHandle(instance)
             return 0
+        import hashlib
+        executable = sys.executable if getattr(sys, "frozen", False) else str(root/"StarwardPlayer.exe")
+        identity = os.path.abspath(executable).lower().replace("/", "\\")
+        scope = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:24]
+        running = kernel.CreateEventW(None, False, False, "Local\\StarwardPlayer.Running."+scope)
+        if not running:
+            raise C.WinError(C.get_last_error())
     try:
-        (root/"diagnostics").mkdir(exist_ok=True)
+        log_root = root if diagnostic else root/"profile"
+        (log_root/"diagnostics").mkdir(parents=True, exist_ok=True)
         log_name = "self-test-launcher.log" if "--self-test" in sys.argv else "ui-check-launcher.log" if "--check-ui" in sys.argv else "preview-launcher.log" if "--preview-ui" in sys.argv else "launcher.log"
-        sys.stdout = sys.stderr = (root/"diagnostics"/log_name).open("w", encoding="utf-8", buffering=1)
+        sys.stdout = sys.stderr = (log_root/"diagnostics"/log_name).open("w", encoding="utf-8", buffering=1)
         os.environ["PYGAME_HIDE_SUPPORT_PROMPT"] = "1"
         if diagnostic:
             os.environ["SDL_AUDIODRIVER"] = "dummy"
@@ -59,12 +74,14 @@ def main():
             # Support copying just the self-contained EXE to a new folder.
             # The updater is our own bundled helper, never a legacy dependency.
             import hashlib
-            for name in ("VERSION", "StarwardPlayer.Updater.exe", "LaunchStarward.bat"):
+            for name in ("LaunchStarward.bat",):
                 source, target = Path(sys._MEIPASS)/name, root/name
                 if not target.is_file() or hashlib.sha256(source.read_bytes()).digest() != hashlib.sha256(target.read_bytes()).digest():
                     temporary = target.with_suffix(target.suffix+".tmp")
                     temporary.write_bytes(source.read_bytes())
                     temporary.replace(target)
+            from production_layout import archive_retired_files
+            archive_retired_files(root)
         import player_core as core
         import player_extension
         from update_service import current_version
@@ -88,7 +105,7 @@ def main():
         if testing or preview or not config_path.exists():
             core.save_config(config, config_path)
         event_name = "self-test-events.jsonl" if "--self-test" in sys.argv else "ui-check-events.jsonl" if testing else "preview-events.jsonl" if preview else "events.jsonl"
-        player_extension.install(core, root, event_filename=event_name)
+        player_extension.install(core, log_root, event_filename=event_name)
         if "--self-test" in sys.argv:
             import integration_checks
             integration_checks.run(core, player_extension, config, root)
@@ -123,11 +140,15 @@ def main():
         return 0
     except Exception:
         detail = traceback.format_exc()
-        (root/"launch-error.txt").write_text(detail, encoding="utf-8")
+        error_path = root/"launch-error.txt" if diagnostic else root/"profile/diagnostics/launch-error.txt"
+        error_path.parent.mkdir(parents=True, exist_ok=True)
+        error_path.write_text(detail, encoding="utf-8")
         if sys.stderr:
             print(detail, file=sys.stderr)
         return 1
     finally:
+        if running:
+            kernel.CloseHandle(running)
         if instance:
             kernel.ReleaseMutex(instance)
             kernel.CloseHandle(instance)

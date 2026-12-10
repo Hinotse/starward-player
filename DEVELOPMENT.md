@@ -13,13 +13,22 @@
 .\StarwardPlayer.Diagnostics.exe --check-ui
 .\.venv\Scripts\python.exe launcher_checks.py
 .\.venv\Scripts\python.exe batch_launcher_checks.py
+.\.venv\Scripts\python.exe single_exe_checks.py
 ```
 
 `Build.ps1` 建立獨立的 `.venv`，從固定版本的 `requirements-build.txt` 安裝開源依賴，再以 PyInstaller 建立單一執行檔。可用 `-Python 'C:\Python312\python.exe'` 指定建立環境的 Python。音樂測試使用自行產生的靜音 WAV、MP3 與 OGG，不需要舊播放器或個人音樂。
 
 `--inspect` 將執行檔、版本與 bundled runtime 資訊寫入 `diagnostics/runtime.json`。測試使用獨立設定及靜音輸出。
 
-發佈時更新 `VERSION`、提交來源，再執行 `.\Package.ps1`。將 `.artifacts/releases` 中的 ZIP 與 `SHA256SUMS.txt` 上傳至對應的 `vX.Y.Z` 正式 GitHub Release，並設為最新正式版。發行包採明確檔案清單，包含版本、來源提交、檔案指紋與第三方授權文字；不含個人設定、音樂、遊戲資料或原播放器。
+發佈時更新 `VERSION`、提交來源，再執行 `.\Package.ps1`，將產物上傳至對應的 `vX.Y.Z` 正式 GitHub Release，並設為最新正式版：
+
+- `StarwardPlayer.exe`：使用者下載的單檔程式，內含 Python runtime、音訊引擎、更新元件、Steam 啟動器及授權文字。來源、測試、診斷程式及安裝腳本留在 Git 儲存庫。
+- `StarwardPlayer-vX.Y.Z-win-x64.zip`：僅供自動更新使用的相容包，保留舊更新元件要求的輔助程式、版本資訊及 3 個 Python 檔案。新程式只安裝主 EXE，不依賴這些外部檔案。
+- `SHA256SUMS.txt`：EXE 與相容更新 ZIP 的 SHA-256 檢查碼。
+
+自動更新元件使用相容包，但新版只安裝主程式。程式啟動後，已知的舊版外部支援檔案會移至 `profile/maintenance` 備份，保留音樂、設定與自訂檔案。Git checkout 不執行這項整理。執行元件從 EXE 的暫存解壓位置載入；設定、正常執行紀錄及 OBS 文字位於 `profile`。授權可透過「偏好設定 → 授權資訊」匯出閱讀。
+
+`StarwardPlayer.exe --launch-game <game.exe> [arguments]` 使用內附啟動器啟動遊戲，再啟動同一個 EXE 的播放器模式。這個模式不取得播放器的單一執行個體鎖；兩者透過獨立的程序與程序建立時間／具名事件協調生命週期。
 
 ## 程式結構
 

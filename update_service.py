@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import threading
+from support_paths import bundle_root
 
 
 REPOSITORY = "Hinotse/starward-player"
@@ -66,8 +67,8 @@ class UpdateService:
         self.root = Path(root).resolve()
         self.profile = Path(profile)
         self.version = current_version(self.root)
-        self.helper = self.root/"StarwardPlayer.Updater.exe"
-        self.installed = not (self.root/".git").exists() and (self.root/"VERSION").is_file() and any((self.root/name).is_file() for name in (
+        self.helper = bundle_root()/"StarwardPlayer.Updater.exe" if getattr(sys, "frozen", False) else self.root/"StarwardPlayer.Updater.exe"
+        self.installed = not (self.root/".git").exists() and ((self.root/"VERSION").is_file() or getattr(sys, "frozen", False)) and any((self.root/name).is_file() for name in (
             "StarwardPlayer.exe", "NEW_SWplayer.exe"))
         self.state = "idle"
         self.error = ""
