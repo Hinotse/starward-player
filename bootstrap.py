@@ -102,6 +102,10 @@ def main():
             config = core.load_config(root/"profile/new_swplayer_config.json")
         else:
             config = core.load_config(config_path)
+        if not diagnostic:
+            from game_lifecycle import apply_session_game_root
+            game_pid = int(sys.argv[sys.argv.index("--game-pid")+1]) if "--game-pid" in sys.argv else None
+            apply_session_game_root(config, root, game_pid)
         if testing or preview or not config_path.exists():
             core.save_config(config, config_path)
         event_name = "self-test-events.jsonl" if "--self-test" in sys.argv else "ui-check-events.jsonl" if testing else "preview-events.jsonl" if preview else "events.jsonl"

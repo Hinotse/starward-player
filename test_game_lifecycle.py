@@ -4,8 +4,9 @@ import subprocess
 import sys
 import unittest
 import uuid
+from unittest.mock import Mock, patch
 
-from game_lifecycle import GameLifecycle, K32, ProcessWatch
+from game_lifecycle import GameLifecycle, K32, ProcessWatch, apply_session_game_root
 
 
 class FakeRoot:
@@ -113,6 +114,30 @@ class GameLifecycleTests(unittest.TestCase):
         lifecycle.window.root.callbacks.pop(0)()
         self.assertTrue(lifecycle.window.saved)
         self.assertTrue(lifecycle.window.closed)
+
+    def test_session_updates_game_root_when_player_is_outside_game_folder(self):
+        executable = Path(r"E:\Games\StarWings\XZYPlay.exe")
+        data = {"pid": 321, "creation_time": 456, "game_executable": str(executable)}
+        (self.folder/"profile/game-session.json").write_text(json.dumps(data))
+        config = {"log_sources": [{"name": "StarWings Steam", "game_root": "outdated folder"}], "player_name": "keep"}
+        watch = Mock(exited=False)
+        with patch("game_lifecycle.ProcessWatch", return_value=watch) as create:
+            self.assertTrue(apply_session_game_root(config, self.folder, 321))
+        create.assert_called_once_with(321, [executable], 456)
+        watch.close.assert_called_once()
+        self.assertEqual(str(executable.parent), config["log_sources"][0]["game_root"])
+        self.assertEqual("keep", config["player_name"])
+
+    def test_stale_or_unrelated_session_does_not_change_configuration(self):
+        data = {"pid": 321, "creation_time": 456, "game_executable": r"E:\Games\StarWings\XZYPlay.exe"}
+        (self.folder/"profile/game-session.json").write_text(json.dumps(data))
+        config = {"log_sources": []}
+        with patch("game_lifecycle.ProcessWatch") as create:
+            self.assertFalse(apply_session_game_root(config, self.folder, 999))
+            create.assert_not_called()
+        with patch("game_lifecycle.ProcessWatch", side_effect=ValueError("process replaced")):
+            self.assertFalse(apply_session_game_root(config, self.folder, 321))
+        self.assertEqual([], config["log_sources"])
 
 
 if __name__ == "__main__":

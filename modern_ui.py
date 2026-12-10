@@ -13,6 +13,7 @@ from automatic_flow import MODE_LABELS
 from update_service import UpdateService, ERRORS, RELEASES_URL
 from app_paths import app_root
 from native_drop import FileDropBridge
+from steam_setup import executable_path, steam_launch_option
 
 
 BG = "#0d131b"
@@ -111,6 +112,17 @@ class PlayerWindow:
         style.configure("SW.Vertical.TScrollbar", troughcolor=INPUT, background=LINE, borderwidth=0, bordercolor=PANEL, lightcolor=LINE, darkcolor=LINE, arrowcolor=MUTED)
 
     def _icon(self):
+        from support_paths import bundle_root
+        assets = bundle_root()/"assets"
+        try:
+            self.app_icon = tk.PhotoImage(file=str(assets/"app-icon-64.png"))
+            self.root.iconphoto(True, self.app_icon)
+            if os.name == "nt":
+                self.root.iconbitmap(default=str(assets/"app-icon.ico"))
+            self.icon_loaded = True
+            return
+        except (tk.TclError, OSError):
+            self.icon_loaded = False
         icon = tk.PhotoImage(width=48, height=48)
         icon.put(SIDE, to=(0, 0, 48, 48))
         for x, height in [(10, 13), (17, 23), (24, 31), (31, 19), (38, 9)]:
@@ -152,19 +164,22 @@ class PlayerWindow:
         sidebar.grid(row=0, column=0, rowspan=2, sticky="nsew")
         sidebar.grid_propagate(False)
         sidebar.columnconfigure(0, weight=1)
-        sidebar.rowconfigure(5, weight=1)
+        sidebar.rowconfigure(6, weight=1)
         brand = tk.Frame(sidebar, bg=SIDE)
         brand.grid(row=0, column=0, sticky="ew", padx=22, pady=(30, 32))
+        if self.icon_loaded:
+            self.brand_icon = self.app_icon.subsample(2, 2)
+            tk.Label(brand, image=self.brand_icon, bg=SIDE, bd=0).pack(anchor="w", pady=(0, 8))
         self.text(brand, "Starward", 18, ACCENT, True).pack(anchor="w")
         self.text(brand, "Player", 13, TEXT, True).pack(anchor="w", pady=(0, 10))
         self.text(brand, "星之翼自訂配樂", 9, MUTED).pack(anchor="w")
         self.nav_buttons = {}
-        for row, (key, label) in enumerate([("overview", "播放總覽"), ("playlists", "播放清單"), ("settings", "偏好設定"), ("updates", "軟體更新")], 1):
+        for row, (key, label) in enumerate([("overview", "播放總覽"), ("playlists", "播放清單"), ("settings", "偏好設定"), ("steam", "Steam 啟動"), ("updates", "軟體更新")], 1):
             button = self.button(sidebar, label, lambda k=key: self.show(k), anchor="w")
             button.grid(row=row, column=0, sticky="ew", padx=12, pady=4)
             self.nav_buttons[key] = button
         status = tk.Frame(sidebar, bg=SIDE)
-        status.grid(row=6, column=0, sticky="ew", padx=22, pady=24)
+        status.grid(row=7, column=0, sticky="ew", padx=22, pady=24)
         self.text(status, "即時勝敗", 10, TEXT, True).pack(anchor="w")
         self.connection_label = self.text(status, "● 等待遊戲", 9, MUTED, wraplength=145, justify="left")
         self.connection_label.pack(anchor="w", pady=(8, 7))
@@ -188,12 +203,14 @@ class PlayerWindow:
         self.playlists_view = tk.Frame(self.views, bg=BG)
         self.settings_view = tk.Frame(self.views, bg=BG)
         self.updates_view = tk.Frame(self.views, bg=BG)
-        self.pages = {"overview": self.overview, "playlists": self.playlists_view, "settings": self.settings_view, "updates": self.updates_view}
+        self.steam_view = tk.Frame(self.views, bg=BG)
+        self.pages = {"overview": self.overview, "playlists": self.playlists_view, "settings": self.settings_view, "steam": self.steam_view, "updates": self.updates_view}
         for page in self.pages.values():
             page.grid(row=0, column=0, sticky="nsew")
         self._overview()
         self._playlists()
         self._settings()
+        self._steam_page()
         self._updates_page()
         self._transport()
         self.show("overview")
@@ -375,6 +392,60 @@ class PlayerWindow:
         from support_paths import export_licenses
         os.startfile(str(export_licenses(app_root())))
 
+    def _steam_page(self):
+        page = self.steam_view
+        page.columnconfigure(0, weight=1)
+        card = self.card(page)
+        card.grid(row=0, column=0, sticky="ew", pady=(0, 14))
+        card.columnconfigure(0, weight=1)
+        self.text(card, "複製後貼到 Steam 啟動選項", 14, TEXT, True).grid(row=0, column=0, sticky="w")
+        self.text(card, "程式可放在任意可寫入資料夾，無須放進遊戲資料夾。", 10, MUTED,
+                  wraplength=600, justify="left").grid(row=1, column=0, sticky="w", pady=(8, 17))
+        self.text(card, "目前程式位置", 9, MUTED).grid(row=2, column=0, sticky="w")
+        self.steam_exe_var = tk.StringVar(value=str(executable_path()))
+        self._entry(card, self.steam_exe_var, state="readonly", readonlybackground=INPUT).grid(row=3, column=0, sticky="ew", ipady=9, pady=(7, 15))
+        self.text(card, "Steam 啟動選項", 9, MUTED).grid(row=4, column=0, sticky="w")
+        self.steam_command_text = tk.Text(card, height=3, width=1, wrap="char", bg=INPUT, fg=ACCENT,
+                                          font=("Consolas", 10), relief="flat", bd=0, padx=12, pady=12, highlightthickness=0)
+        self.steam_command_text.grid(row=5, column=0, sticky="ew", pady=(7, 15))
+        buttons = tk.Frame(card, bg=PANEL)
+        buttons.grid(row=6, column=0, sticky="ew")
+        self.copy_steam_button = self.button(buttons, "複製啟動選項", self.copy_steam_option, primary=True)
+        self.copy_steam_button.pack(side="left")
+        self.button(buttons, "複製程式路徑", self.copy_exe_path).pack(side="left", padx=(8, 0))
+        self.steam_note = self.text(card, "移動 EXE 後，請重新複製並更新 Steam 啟動選項。", 9, MUTED,
+                                    wraplength=600, justify="left")
+        self.steam_note.grid(row=7, column=0, sticky="w", pady=(14, 0))
+        guide = self.card(page)
+        guide.grid(row=1, column=0, sticky="ew")
+        self.text(guide, "在 Steam 貼上", 12, TEXT, True).pack(anchor="w")
+        self.text(guide, "1. 開啟 Steam → 星之翼 → 內容 → 一般。\n2. 在「啟動選項」貼上剛才複製的整行指令。\n3. 從 Steam 開始遊戲，播放器便會一起啟動。", 10, MUTED,
+                  justify="left", anchor="w", wraplength=600).pack(fill="x", pady=(10, 0))
+        self._refresh_steam_option()
+
+    def _refresh_steam_option(self):
+        self.steam_exe_var.set(str(executable_path()))
+        self.steam_command_text.configure(state="normal")
+        self.steam_command_text.delete("1.0", "end")
+        self.steam_command_text.insert("1.0", steam_launch_option())
+        self.steam_command_text.configure(state="disabled")
+
+    def _copy_steam_text(self, value, message):
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(value)
+            self.root.update_idletasks()
+            self.steam_note.configure(text=message, fg=ACCENT)
+        except tk.TclError:
+            self.steam_note.configure(text="無法存取剪貼簿，請稍後再試。", fg=RED)
+
+    def copy_steam_option(self):
+        self._refresh_steam_option()
+        self._copy_steam_text(steam_launch_option(), "已複製，請貼到 Steam 的「啟動選項」。")
+
+    def copy_exe_path(self):
+        self._copy_steam_text(str(executable_path()), "已複製目前 EXE 的完整路徑。")
+
     def _entry(self, parent, variable, **kwargs):
         return tk.Entry(parent, textvariable=variable, bg=INPUT, fg=TEXT, insertbackground=ACCENT, selectbackground=ACCENT_BG, relief="flat", highlightbackground=LINE, highlightcolor=ACCENT, highlightthickness=1, font=(FONT, 10), **kwargs)
 
@@ -530,7 +601,9 @@ class PlayerWindow:
     def show(self, view):
         self.view = view
         self.pages[view].tkraise()
-        labels = {"overview": ("播放總覽", "讓配樂跟上每一場對戰。"), "playlists": ("播放清單", "為每個遊戲階段安排配樂。"), "settings": ("偏好設定", "調整遊戲連線與播放方式。"), "updates": ("軟體更新", "從 GitHub 取得 Starward Player 的最新版本。")}
+        labels = {"overview": ("播放總覽", "讓配樂跟上每一場對戰。"), "playlists": ("播放清單", "為每個遊戲階段安排配樂。"), "settings": ("偏好設定", "調整遊戲連線與播放方式。"), "steam": ("Steam 啟動", "複製目前位置的啟動指令，無須手動輸入路徑。"), "updates": ("軟體更新", "從 GitHub 取得 Starward Player 的最新版本。")}
+        if view == "steam":
+            self._refresh_steam_option()
         self.heading.configure(text=labels[view][0])
         self.subtitle.configure(text=labels[view][1])
         for key, button in self.nav_buttons.items():

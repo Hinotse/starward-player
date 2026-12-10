@@ -28,3 +28,8 @@ https://github.com/pyinstaller/pyinstaller
 Complete bundled dependency license texts: BUNDLED-LICENSES.txt.
 The release build generates that file from CPython, Tcl/Tk and the checksum-
 verified pygame-ce source distribution, including its dependency notices.
+
+App icon: AI-generated Q-version fan portrait of Sky Saber from Starward.
+Character reference: https://xzyjp.shengtiangames.com/statics/xzy_new_japanese/images/roles/skysaber_fullbody.png
+Sky Saber and Starward remain the property of their respective rights holders.
+This unofficial companion app does not imply endorsement by the game publisher.

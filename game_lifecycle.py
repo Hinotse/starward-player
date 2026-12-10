@@ -62,6 +62,37 @@ class ProcessWatch:
             self.handle = None
 
 
+def apply_session_game_root(config, app_root, requested_pid=None):
+    """Follow the verified Steam game process, independent of the app location."""
+    try:
+        session = json.loads((Path(app_root)/"profile/game-session.json").read_text(encoding="utf-8-sig"))
+        pid = int(session["pid"])
+        if requested_pid is not None and pid != int(requested_pid):
+            return False
+        executable = Path(session["game_executable"])
+        if not executable.is_absolute() or executable.name.lower() not in ("xzyplay.exe", "xzyjplauncher.exe"):
+            return False
+        watch = ProcessWatch(pid, [executable], session["creation_time"])
+        try:
+            if watch.exited:
+                return False
+        finally:
+            watch.close()
+        steam = executable.name.lower() == "xzyplay.exe"
+        name = "StarWings Steam" if steam else "XZYJP Launcher"
+        relative = "XZYPlay_Data/Logs" if steam else "XzyjpLauncher_Data/Logs"
+        sources = config.setdefault("log_sources", [])
+        source = next((item for item in sources if item.get("name") == name), None)
+        if source is None:
+            source = {"name": name, "log_relative_folder": relative}
+            sources.append(source)
+        source["game_root"] = str(executable.parent)
+        source["log_relative_folder"] = relative
+        return True
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 class GameLifecycle:
     def __init__(self, window, app_root, executable, config, game_pid=None):
         self.window = window

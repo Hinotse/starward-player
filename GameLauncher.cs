@@ -6,11 +6,14 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using System.Web.Script.Serialization;
 
 internal static class GameLauncher
 {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool SetDllDirectory(string path);
     internal static string Quote(string value)
     {
         var result = new StringBuilder("\"");
@@ -52,14 +55,15 @@ internal static class GameLauncher
         return null;
     }
 
-    private static void WriteSession(string playerFolder, Process game)
+    private static void WriteSession(string playerFolder, Process game, string gameExe)
     {
         string profile = Path.Combine(playerFolder, "profile");
         Directory.CreateDirectory(profile);
         string target = Path.Combine(profile, "game-session.json");
         string temporary = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        string body = "{\"pid\":" + game.Id.ToString(CultureInfo.InvariantCulture)
-            + ",\"creation_time\":" + game.StartTime.ToUniversalTime().ToFileTimeUtc().ToString(CultureInfo.InvariantCulture) + "}";
+        string body = new JavaScriptSerializer().Serialize(new Dictionary<string,object> {
+            {"pid", game.Id}, {"creation_time", game.StartTime.ToUniversalTime().ToFileTimeUtc()}, {"game_executable", gameExe}
+        });
         File.WriteAllText(temporary, body, new UTF8Encoding(false));
         if (File.Exists(target)) File.Replace(temporary, target, null);
         else File.Move(temporary, target);
@@ -74,6 +78,9 @@ internal static class GameLauncher
     [STAThread]
     private static int Main(string[] args)
     {
+        // A frozen Python parent changes DLL lookup. The game needs Windows'
+        // normal search order, not the player's temporary runtime libraries.
+        SetDllDirectory(null);
         string playerFolder = Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory);
         string gameFolder = Path.GetFullPath(Path.Combine(playerFolder, ".."));
         string playerExe = Path.Combine(playerFolder, File.Exists(Path.Combine(playerFolder, "StarwardPlayer.exe")) ? "StarwardPlayer.exe" : "NEW_SWplayer.exe");
@@ -106,7 +113,7 @@ internal static class GameLauncher
             if (args.Length > 0)
             {
                 string supplied = Path.GetFullPath(args[0]);
-                if ((Path.GetFileName(supplied).Equals("XZYPlay.exe",StringComparison.OrdinalIgnoreCase) || Path.GetFileName(supplied).Equals("XzyjpLauncher.exe",StringComparison.OrdinalIgnoreCase)) && roots.Contains(Path.GetDirectoryName(supplied)))
+                if ((Path.GetFileName(supplied).Equals("XZYPlay.exe",StringComparison.OrdinalIgnoreCase) || Path.GetFileName(supplied).Equals("XzyjpLauncher.exe",StringComparison.OrdinalIgnoreCase)) && File.Exists(supplied))
                     gameExe = supplied;
             }
             else if (!File.Exists(gameExe))
@@ -144,7 +151,7 @@ internal static class GameLauncher
                         }
                         try
                         {
-                            WriteSession(playerFolder, game);
+                            WriteSession(playerFolder, game, gameExe);
                             using (Process existing = FindRunning(playerExe))
                             {
                                 if ((embedded ? !PlayerIsRunning(scope) : existing == null) && File.Exists(playerExe))

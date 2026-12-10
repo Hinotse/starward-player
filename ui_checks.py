@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import time
+from steam_setup import steam_launch_option
 
 
 def run(window, app_root):
@@ -29,6 +30,8 @@ def run(window, app_root):
 
     try:
         window.root.geometry("980x740")
+        assert window.icon_loaded, "The bundled character icon did not load"
+        checks.append("Sky Saber icon initializes from bundled assets")
         assert window.bridge is not None, "Native file drop did not initialize"
         checks.append("Native file drag and drop initializes")
         window.show("overview")
@@ -43,6 +46,21 @@ def run(window, app_root):
         saved = json.loads(window.config_path.read_text(encoding="utf-8"))
         assert saved["ui_language"] == "zh-TW"
         checks.append("Traditional Chinese Taiwan settings persist")
+        window.show("steam")
+        contained(window.copy_steam_button, window.views, "Copy Steam command button at minimum size")
+        contained(window.steam_view.winfo_children()[-1], window.views, "Steam setup instructions at minimum size")
+        self_command = steam_launch_option()
+        assert window.steam_command_text.get("1.0", "end-1c") == self_command
+        original_clear, original_append = window.root.clipboard_clear, window.root.clipboard_append
+        copied = []
+        window.root.clipboard_clear = lambda: copied.clear()
+        window.root.clipboard_append = copied.append
+        try:
+            window.copy_steam_option()
+            assert copied == [self_command]
+        finally:
+            window.root.clipboard_clear, window.root.clipboard_append = original_clear, original_append
+        checks.append("Steam copy button uses the actual executable path without changing the user's clipboard during tests")
         window.show("updates")
         contained(window.update_action, window.views, "Update controls at minimum size")
         assert window.updates.version != "0.0.0"

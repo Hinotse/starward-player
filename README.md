@@ -5,16 +5,7 @@
 ## 1. 下載程式
 
 1. [下載 StarwardPlayer.exe](https://github.com/Hinotse/starward-player/releases/latest/download/StarwardPlayer.exe)，不用解壓縮或安裝。
-2. 在星之翼的 **`StarWings`** 資料夾內建立 **`StarwardPlayer`** 資料夾，把 EXE 放進去：
-
-```text
-StarWings\
-├─ XZYPlay.exe
-└─ StarwardPlayer\
-   └─ StarwardPlayer.exe
-```
-
-找不到遊戲資料夾時：Steam → 星之翼 → 內容 → 已安裝檔案 → 瀏覽。
+2. 放在任何可寫入的資料夾，例如文件中的 `StarwardPlayer` 資料夾；不需要放進遊戲資料夾。
 
 ## 2. 加入自己的音樂
 
@@ -25,23 +16,17 @@ StarWings\
 
 首次開啟會自動產生 `profile` 資料夾及供 Steam 使用的 `LaunchStarward.bat`。所需的執行元件已包含在 EXE 內。
 
+找不到遊戲資料夾時：Steam → 星之翼 → 內容 → 已安裝檔案 → 瀏覽。
+
 ## 3. 設定 Steam 啟動選項
 
-Steam → 星之翼 → 內容 → 一般 → **啟動選項**，貼上：
+1. 在播放器左側選擇 **「Steam 啟動」**。
+2. 按 **「複製啟動選項」**，程式會自動帶入目前 EXE 的完整路徑。
+3. Steam → 星之翼 → 內容 → 一般 → **啟動選項**，貼上整行指令。
 
-```text
-".\StarwardPlayer\LaunchStarward.bat" %command%
-```
+之後從 **Steam 按「開始遊戲」**，遊戲與播放器會一起啟動，遊戲結束後播放器自動關閉。此方式不會開啟命令提示字元。
 
-之後從 **Steam 按「開始遊戲」**，播放器便會一起開啟並自動切換配樂；遊戲結束後，播放器也會關閉。命令提示字元視窗會在啟動後立即關閉。
-
-也可讓 Steam 直接執行 EXE，將下列路徑替換為自己的位置：
-
-```text
-"C:\Games\StarWings\StarwardPlayer\StarwardPlayer.exe" --launch-game %command%
-```
-
-直接執行 EXE 的方式不會開啟命令提示字元。
+移動 EXE 後，請重新按「複製啟動選項」並更新 Steam；不需要手動修改路徑。
 
 ## 更新與保留設定
 
