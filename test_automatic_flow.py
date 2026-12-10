@@ -1,9 +1,18 @@
 import unittest
 
-from automatic_flow import MatchModeObserver, accepts_transition
+from automatic_flow import MatchModeObserver, LobbySessionDetector, accepts_transition
 
 
 class AutomaticFlowTests(unittest.TestCase):
+    def test_lobby_attachment_and_reentry_emit_once_without_replaying_each_poll(self):
+        detector = LobbySessionDetector()
+        self.assertEqual([{"event": "lobby_entered"}], detector.update({"state": "StateLobby"}))
+        self.assertEqual([], detector.update({"state": "StateLobby"}))
+        self.assertEqual([], detector.update({}))
+        self.assertEqual([], detector.update({"state": "StateLobby"}))
+        self.assertEqual([], detector.update({"state": "StateBattleNet"}))
+        self.assertEqual([{"event": "lobby_entered"}], detector.update({"state": "StateLobby"}))
+
     def test_ranked_casual_and_custom_paths(self):
         sequences = [
             ["LOBBY", "MATCHING", "PREPARE", "BAN", "LOADING", "IN_GAME"],

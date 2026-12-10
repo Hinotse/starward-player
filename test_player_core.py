@@ -99,6 +99,40 @@ class IndependentEngineTests(unittest.TestCase):
         self.assertEqual("ON GAME START", tailer.poll()[0][2])
         self.assertEqual(second, tailer.current_path)
 
+    def test_existing_regex_profile_finds_the_daily_log_and_filters_other_files(self):
+        tailer = self.tailer(False)
+        config = default_config()
+        config.update(log_file_pattern=r"Log_\d{4}_\d{2}_\d{2}\.txt", start_at_end=False)
+        config["log_sources"] = [{"name": "Test", "game_root": str(self.root), "log_relative_folder": "logs"}]
+        (self.root/"logs/Log_2026_12_10.txt").write_text("ON GAME START\n")
+        (self.root/"logs/Log_invalid.txt").write_text("wrong file\n")
+        tailer = LogTailer(config)
+        self.assertEqual(["ON GAME START"], [line for _, _, line in tailer.poll()])
+        self.assertEqual("Log_2026_12_10.txt", tailer.current_path.name)
+
+    def test_legacy_regex_still_skips_old_results_and_reads_new_events(self):
+        self.tailer()
+        config = default_config()
+        config["log_file_pattern"] = r"Log_\d{4}_\d{2}_\d{2}\.txt"
+        config["log_sources"] = [{"name": "Test", "game_root": str(self.root), "log_relative_folder": "logs"}]
+        path = self.root/"logs/Log_2026_12_10.txt"
+        path.write_text("ON BATTLE RESULT PUSH\n")
+        tailer = LogTailer(config)
+        self.assertEqual([], tailer.poll())
+        self.assertEqual(path, tailer.current_path)
+        with path.open("a") as output:
+            output.write("Load State StateLobby\n")
+        self.assertEqual("Load State StateLobby", tailer.poll()[0][2])
+
+    def test_explicit_glob_pattern_type_is_respected(self):
+        self.tailer()
+        config = default_config()
+        config.update(log_file_pattern="Log.*", log_file_pattern_type="glob", start_at_end=False)
+        config["log_sources"] = [{"name": "Test", "game_root": str(self.root), "log_relative_folder": "logs"}]
+        (self.root/"logs/Log.txt").write_text("expected\n")
+        (self.root/"logs/Log_2026_12_10.txt").write_text("not a glob match\n")
+        self.assertEqual("expected", LogTailer(config).poll()[0][2])
+
 
 if __name__ == "__main__":
     unittest.main()

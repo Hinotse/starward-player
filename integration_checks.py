@@ -113,6 +113,8 @@ def run(core, extension, original_config, app_root):
             outcomes.append({"mode": mode, "outcome": outcome, "direct_detection": with_direct, "result_play_count": len(result_calls), "mixer_started": True, "serialized_playback": True})
         battle_order = check_battle_order(core, extension, original_config, app_root, play_calls)
         training = check_training(core, extension, original_config, app_root, play_calls)
+        legacy_logs = check_legacy_logs(core, extension, original_config, app_root, play_calls)
+        lobby_resume = check_lobby_resume(core, extension, original_config, app_root, play_calls)
         from diagnostic_audio import materialize
         codecs = []
         player = core.AudioPlayer(volume=0, crossfade_ms=0)
@@ -127,7 +129,7 @@ def run(core, extension, original_config, app_root):
     finally:
         extension.StateSource = original_source
         core.AudioPlayer.play = original_play
-    report = {"passed": True, "standalone": True, "cases": outcomes, "battle_order_checks": battle_order, "training_checks": training, "codec_checks": ["wav"]+codecs, "audio_driver": "dummy"}
+    report = {"passed": True, "standalone": True, "cases": outcomes, "battle_order_checks": battle_order, "training_checks": training, "legacy_log_checks": legacy_logs, "lobby_resume_checks": lobby_resume, "codec_checks": ["wav"]+codecs, "audio_driver": "dummy"}
     (Path(app_root) / "diagnostics" / "integration-checks.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print("Integration checks passed", json.dumps(report))
 
@@ -188,6 +190,96 @@ def check_battle_order(core, extension, original_config, app_root, play_calls):
                 assert songs == files+[files[0]], songs
             results.append({"shuffle": shuffle, "matches": matches, "one_song_per_match": True,
                             "duplicate_start_ignored": True, "ordering_verified": True})
+        finally:
+            monitor.stop()
+    return results
+
+
+def check_legacy_logs(core, extension, original_config, app_root, play_calls):
+    """Use a real tailer with the filename regex found in migrated profiles."""
+    class EmptySource:
+        def __init__(self, config, notify):
+            pass
+        def poll(self, now=None):
+            return []
+        def close(self):
+            pass
+    extension.StateSource = EmptySource
+    config = copy.deepcopy(original_config)
+    folder = Path(app_root)/"diagnostics/legacy-log-check"
+    folder.mkdir(exist_ok=True)
+    path = folder/"Log_2026_12_10.txt"
+    path.write_text("ON BATTLE RESULT PUSH\n", encoding="utf-8")
+    config.update(log_file_pattern=r"Log_\d{4}_\d{2}_\d{2}\.txt", start_at_end=True, crossfade_ms=0, poll_interval_sec=.01)
+    config["log_sources"] = [{"name": "Legacy regex fixture", "game_root": str(folder), "log_relative_folder": "."}]
+    monitor = core.LogBgmMonitor(config, dry_run=False, base_dir=folder)
+    before = len(play_calls)
+
+    def until(predicate):
+        deadline = time.monotonic()+3
+        while time.monotonic() < deadline:
+            if predicate():
+                return
+            time.sleep(.005)
+        raise AssertionError("Legacy profile log playback did not advance")
+
+    monitor.start()
+    try:
+        until(lambda: monitor.tailer.current_path == path)
+        assert len(play_calls) == before, "Historical results were replayed"
+        phases = [
+            ("LOBBY", "[Info]:12:00:00:000 Load State StateLobby False"),
+            ("LOADING", "[Info]:12:00:01:000 [UI_LOG] PageBattleLoading.prefab IsShow:True"),
+            ("IN_GAME", "[Info]:12:00:02:000 ON GAME START"),
+            ("RESULT_WIN", "ON BATTLE END PUSH\nON BATTLE RESULT PUSH\nupload sdk battle player "+config["player_name"]+" SubChannelId:1 Result:Win"),
+            ("LOBBY", "Load State StateLobby False"),
+        ]
+        for state, line in phases:
+            with path.open("a", encoding="utf-8") as log:
+                log.write(line+"\n")
+            until(lambda s=state: monitor.player.current is not None and monitor.player.current.state == s and monitor.player.playing)
+        actual = [call[0] for call in play_calls[before:]]
+        assert actual == [state for state, _ in phases], actual
+        return {"regex_profile": True, "historical_results_skipped": True, "real_tailer_and_mixer": True, "phases": actual}
+    finally:
+        monitor.stop()
+
+
+def check_lobby_resume(core, extension, original_config, app_root, play_calls):
+    results = []
+    for initial in (None, "LOBBY", "MATCHING", "PREPARE", "BAN", "LOADING", "RESULT_WIN"):
+        finished = threading.Event()
+        class LobbySource:
+            def __init__(self, config, notify):
+                self.game_root = Path(app_root)
+                self.step = 0
+            def poll(self, now=None):
+                self.step += 1
+                if self.step <= 2:
+                    return [{"event": "lobby_entered"}]
+                finished.set()
+                return []
+            def close(self):
+                pass
+        class EmptyTailer:
+            def poll(self):
+                return []
+            def reset(self):
+                pass
+        extension.StateSource = LobbySource
+        config = copy.deepcopy(original_config)
+        config["crossfade_ms"] = 0
+        monitor = core.LogBgmMonitor(config, dry_run=False, base_dir=Path(app_root)/"profile")
+        monitor.tailer = EmptyTailer()
+        monitor.detector._phase = initial
+        before = len(play_calls)
+        monitor.start()
+        try:
+            assert finished.wait(3), "Lobby attachment checks did not complete"
+            calls = play_calls[before:]
+            expected = ["LOBBY"] if initial in (None, "RESULT_WIN") else []
+            assert [call[0] for call in calls] == expected, (initial, calls)
+            results.append({"initial_phase": initial, "lobby_play_count": len(calls), "specific_phase_preserved": initial not in (None, "RESULT_WIN")})
         finally:
             monitor.stop()
     return results

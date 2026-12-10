@@ -5,6 +5,7 @@ pygame APIs, Python's standard library and observed game log events are used.
 """
 from dataclasses import dataclass
 import copy
+import fnmatch
 import json
 import os
 from pathlib import Path
@@ -250,6 +251,14 @@ class LogTailer:
     def __init__(self, config):
         self.sources = _load_log_sources(config)
         self.pattern = config.get("log_file_pattern", "Log_*.txt")
+        # Existing installations store a regex; fresh standalone profiles use
+        # a glob. Preserve either form instead of silently finding no log files.
+        kind = config.get("log_file_pattern_type")
+        if kind is None:
+            kind = "regex" if "\\" in self.pattern or ".*" in self.pattern or any(token in self.pattern for token in "^$(){}") else "glob"
+        if kind not in ("regex", "glob"):
+            raise ValueError("Unknown game-log filename pattern type")
+        self.filename_regex = re.compile(self.pattern, re.IGNORECASE) if kind == "regex" else None
         self.encoding = config.get("encoding", "utf-8")
         self.start_at_end = config.get("start_at_end", True)
         self.reset()
@@ -265,8 +274,9 @@ class LogTailer:
         candidates = []
         for source in self.sources:
             try:
-                for path in source["folder"].glob(self.pattern):
-                    if path.is_file():
+                for path in source["folder"].iterdir():
+                    matches = self.filename_regex.fullmatch(path.name) if self.filename_regex else fnmatch.fnmatchcase(path.name.casefold(), self.pattern.casefold())
+                    if matches and path.is_file():
                         candidates.append((path.stat().st_mtime_ns, path, source["name"]))
             except OSError:
                 continue

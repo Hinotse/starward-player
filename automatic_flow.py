@@ -79,3 +79,16 @@ class MatchModeObserver:
                 if self.mode != "custom":
                     self.mode = "rank" if self.matchmaking_seen else "custom"
         return self.mode != previous
+
+
+class LobbySessionDetector:
+    """Announce entering the real lobby, including attachment after loading."""
+    def __init__(self):
+        self.state = None
+
+    def update(self, data):
+        state = data.get("state")
+        if not state:
+            return []
+        previous, self.state = self.state, state
+        return [{"event": "lobby_entered"}] if state == "StateLobby" and previous != state else []

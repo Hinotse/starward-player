@@ -1,4 +1,4 @@
-Starward Player v0.3.0 — Standalone Windows x64
+Starward Player v0.3.1 — Standalone Windows x64
 ===============================================
 
 直接使用

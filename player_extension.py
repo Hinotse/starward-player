@@ -126,9 +126,10 @@ def install(core, app_root, event_filename="events.jsonl"):
                 if listening and now >= next_log:
                     for source_name, path, line in monitor.tailer.poll():
                         if monitor._last_event_path != path:
-                            monitor.detector.reset()
-                            match_mode = MatchModeObserver()
-                            monitor.detected_mode = None
+                            if monitor._last_event_path is not None:
+                                monitor.detector.reset()
+                                match_mode = MatchModeObserver()
+                                monitor.detected_mode = None
                             monitor._last_event_path = path
                         if match_mode.observe(line):
                             monitor.detected_mode = match_mode.mode
@@ -158,7 +159,21 @@ def install(core, app_root, event_filename="events.jsonl"):
                     next_log = time.monotonic() + monitor.poll_interval
                 try:
                     for event in source.poll(now) if listening else []:
-                        if event["event"] in ("training_loading", "training_started"):
+                        if event["event"] == "lobby_entered":
+                            # Core remains StateLobby during matchmaking and
+                            # selection. An initial sample must not override a
+                            # more specific phase already read from the log.
+                            if monitor.detector.phase in ("LOBBY", "MATCHING", "PREPARE", "BAN", "LOADING"):
+                                continue
+                            monitor.detector.reset()
+                            monitor.detector._phase = "LOBBY"
+                            match_mode.reset()
+                            monitor.detected_mode = None
+                            play_state(monitor, "LOBBY")
+                            record("lobby_entered", state="LOBBY")
+                            if monitor.on_event:
+                                monitor.on_event(core.StateEvent(source="Starward", state="LOBBY", line="已進入大廳", path=source.game_root / "GameAssembly.dll"))
+                        elif event["event"] in ("training_loading", "training_started"):
                             phase = "IN_GAME" if event["event"] == "training_started" else "LOADING"
                             already_started = getattr(monitor.detector, "_training_started", False)
                             already_loading = getattr(monitor.detector, "_training_active", False) and monitor.detector.phase == "LOADING"
