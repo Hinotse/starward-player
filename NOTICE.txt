@@ -1,20 +1,20 @@
-Starward Player — dependency and attribution notice
+Starward Player — attribution and history
+========================================
 
-This repository contains the newly written launcher, interface, playback
-integration, direct-state observer, installation scripts, and tests.
+The current standalone application contains our own player engine, interface,
+game integration and update code. Its runtime is obtained independently from
+open-source CPython, Tcl/Tk and pygame-ce distributions. See the accompanying
+THIRD_PARTY_NOTICES.txt and BUNDLED-LICENSES.txt for those components.
 
-The original NEW-SWplayer packaged application and its runtime are external
-dependencies. They are not included in this repository. Obtain them from
-their distributor and retain their accompanying notices and terms.
-
-The distributor's credits identify:
+Early v0.1/v0.2 releases used a separately installed NEW-SWplayer Ver1.3 backend.
+For historical attribution, that distributor identifies:
   Original program: @0aimuR0
   Modification/distribution: 大芹川ナス (@dainasu330)
   https://starward-unofficial-tools.nasuchan0417.chatgpt.site/bgm
 
-Starward and its game assets belong to their respective rights holders.
-No game code, extracted assemblies, memory dumps, game assets, or music are
-included. This is an unofficial project and does not imply endorsement.
+No NEW-SWplayer program, bytecode, runtime or assets are included in this
+standalone distribution. This repository does not grant rights to that program.
 
-No license is granted here for the original player, its runtime, Starward,
-or user-supplied music. This repository does not change their terms.
+Starward and its game assets belong to their respective rights holders.
+No game binaries, memory dumps, game assets or user music are distributed.
+This is an unofficial project and does not imply endorsement.

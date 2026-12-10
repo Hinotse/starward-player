@@ -68,7 +68,7 @@ internal static class GameLauncher
     {
         string playerFolder = Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory);
         string gameFolder = Path.GetFullPath(Path.Combine(playerFolder, ".."));
-        string playerExe = Path.Combine(playerFolder, "NEW_SWplayer.exe");
+        string playerExe = Path.Combine(playerFolder, File.Exists(Path.Combine(playerFolder, "StarwardPlayer.exe")) ? "StarwardPlayer.exe" : "NEW_SWplayer.exe");
         string gameExe = Path.Combine(gameFolder, "XZYPlay.exe");
         string scope = Scope(playerExe);
         try

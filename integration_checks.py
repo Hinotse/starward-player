@@ -1,4 +1,4 @@
-"""Exercise the installed player engine with SDL's silent audio driver."""
+"""Exercise our standalone engine with generated audio and SDL's silent driver."""
 
 import copy
 import json
@@ -113,10 +113,21 @@ def run(core, extension, original_config, app_root):
             outcomes.append({"mode": mode, "outcome": outcome, "direct_detection": with_direct, "result_play_count": len(result_calls), "mixer_started": True, "serialized_playback": True})
         battle_order = check_battle_order(core, extension, original_config, app_root, play_calls)
         training = check_training(core, extension, original_config, app_root, play_calls)
+        from diagnostic_audio import materialize
+        codecs = []
+        player = core.AudioPlayer(volume=0, crossfade_ms=0)
+        try:
+            for path in materialize(Path(app_root)/"diagnostics/fixtures"):
+                player.play(core.Track("IN_GAME", path, path.stem))
+                assert player.playing, "Bundled audio codec failed: "+path.suffix
+                codecs.append(path.suffix[1:])
+                player.stop()
+        finally:
+            player.stop()
     finally:
         extension.StateSource = original_source
         core.AudioPlayer.play = original_play
-    report = {"passed": True, "cases": outcomes, "battle_order_checks": battle_order, "training_checks": training, "audio_driver": "dummy"}
+    report = {"passed": True, "standalone": True, "cases": outcomes, "battle_order_checks": battle_order, "training_checks": training, "codec_checks": ["wav"]+codecs, "audio_driver": "dummy"}
     (Path(app_root) / "diagnostics" / "integration-checks.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print("Integration checks passed", json.dumps(report))
 

@@ -1,131 +1,68 @@
-param(
-    [string]$Destination = 'C:\SteamLibrary\steamapps\common\StarWings\NEW_SWplayer'
-)
+param([string]$Destination = 'C:\SteamLibrary\steamapps\common\StarWings\NEW_SWplayer')
 
 $ErrorActionPreference = 'Stop'
 $sourceFolder = $PSScriptRoot
-$destinationFolder = (Resolve-Path -LiteralPath $Destination).Path.TrimEnd('\')
-$mainPath = Join-Path $destinationFolder 'NEW_SWplayer.exe'
-$backendPath = Join-Path $destinationFolder 'NEW_SWplayer.original.exe'
-$runtimePath = Join-Path $destinationFolder '_internal\python311.dll'
-if (-not (Test-Path -LiteralPath $runtimePath)) { throw 'The destination is not an existing NEW-SWplayer installation.' }
-if (-not (Test-Path -LiteralPath $mainPath)) { throw 'The existing player executable is missing.' }
-
-$running = Get-Process -Name NEW_SWplayer,NEW_SWplayer_Direct,StarwardPlayer -ErrorAction SilentlyContinue
-foreach ($process in $running) {
-    if ($process.Path -eq $mainPath -or $process.Path -eq (Join-Path $sourceFolder 'StarwardPlayer.exe')) {
-        throw 'Close the music player before installing. The game can stay open.'
-    }
+$destinationFolder = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination).TrimEnd('\')
+if ($destinationFolder -eq $sourceFolder.TrimEnd('\')) { throw 'Choose a destination different from the extracted release folder.' }
+New-Item -ItemType Directory -Path $destinationFolder -Force | Out-Null
+$mainName = if ((Test-Path -LiteralPath (Join-Path $destinationFolder 'NEW_SWplayer.exe')) -or (Split-Path -Leaf $destinationFolder) -eq 'NEW_SWplayer') { 'NEW_SWplayer.exe' } else { 'StarwardPlayer.exe' }
+$mainPath = Join-Path $destinationFolder $mainName
+foreach ($process in (Get-Process -Name NEW_SWplayer,StarwardPlayer,StarwardWithBGM -ErrorAction SilentlyContinue)) {
+    if ($process.Path -and (Split-Path -Parent $process.Path) -eq $destinationFolder) { throw 'Close Starward Player and its game companion launcher before installing.' }
 }
-$activeCompanion = Get-Process -Name StarwardWithBGM -ErrorAction SilentlyContinue | Where-Object {
-    $_.Path -eq (Join-Path $destinationFolder 'StarwardWithBGM.exe')
-}
-if ($activeCompanion) { throw 'Close Starward before updating its companion launcher.' }
-
-$backupFolder = Join-Path $destinationFolder ('Backup-before-instant-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$backupFolder = Join-Path $destinationFolder ('Backup-before-standalone-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 New-Item -ItemType Directory -Path $backupFolder | Out-Null
-Copy-Item -LiteralPath $mainPath -Destination (Join-Path $backupFolder 'NEW_SWplayer.exe')
-Copy-Item -LiteralPath (Join-Path $destinationFolder '_internal\new_swplayer_config.json') -Destination (Join-Path $backupFolder 'new_swplayer_config.json')
-if (-not (Test-Path -LiteralPath $backendPath)) {
-    if ((Get-Item -LiteralPath $mainPath).Length -lt 100000) { throw 'An original packaged player is needed as the runtime backend.' }
-    Copy-Item -LiteralPath $mainPath -Destination $backendPath
+$files = @('bootstrap.py','app_paths.py','player_core.py','native_drop.py','player_extension.py','state_source.py','result_gate.py','runtime_inspector.py','outcome_observer.py','integration_checks.py','diagnostic_audio.py','modern_ui.py','ui_checks.py','automatic_flow.py','game_lifecycle.py','battle_music.py','training_flow.py','update_service.py','StarwardPlayer.Updater.exe','StarwardPlayer.Diagnostics.exe','StarwardWithBGM.exe','VERSION')
+$copies = @(@{ source = 'StarwardPlayer.exe'; destination = $mainName })
+foreach ($name in $files) { $copies += @{ source = $name; destination = $name } }
+$copies += @{ source = 'GameLauncher.cs'; destination = 'StarwardWithBGM.cs' }
+foreach ($name in @('README.md','NOTICE.txt','USAGE.txt','INSTALL.txt','THIRD_PARTY_NOTICES.txt')) { $copies += @{ source = $name; destination = 'StarwardPlayer.'+$name } }
+$licenseSource = Join-Path $sourceFolder 'BUNDLED-LICENSES.txt'
+if (-not (Test-Path -LiteralPath $licenseSource)) { $licenseSource = Join-Path $sourceFolder '.artifacts\build\BUNDLED-LICENSES.txt' }
+if (-not (Test-Path -LiteralPath $licenseSource)) { throw 'The standalone runtime license file is missing. Extract the complete release first.' }
+foreach ($entry in $copies) {
+    if (-not (Test-Path -LiteralPath (Join-Path $sourceFolder $entry.source))) { throw "Missing release file: $($entry.source)" }
 }
-
-$supportFiles = @('bootstrap.py','player_extension.py','state_source.py','result_gate.py','runtime_inspector.py','outcome_observer.py','integration_checks.py','modern_ui.py','ui_checks.py','automatic_flow.py','game_lifecycle.py','battle_music.py','training_flow.py','update_service.py','StarwardPlayer.Updater.exe','VERSION')
-foreach ($filename in $supportFiles) {
-    $targetPath = Join-Path $destinationFolder $filename
-    if (Test-Path -LiteralPath $targetPath) { Copy-Item -LiteralPath $targetPath -Destination (Join-Path $backupFolder $filename) }
-    Copy-Item -LiteralPath (Join-Path $sourceFolder $filename) -Destination $targetPath
+foreach ($entry in $copies) {
+    $existing = Join-Path $destinationFolder $entry.destination
+    if (Test-Path -LiteralPath $existing -PathType Leaf) { Copy-Item -LiteralPath $existing -Destination (Join-Path $backupFolder $entry.destination) }
 }
-foreach ($filename in @('original-player.txt','original-archive.txt')) {
-    $targetPath = Join-Path $destinationFolder $filename
-    if (Test-Path -LiteralPath $targetPath) { Copy-Item -LiteralPath $targetPath -Destination (Join-Path $backupFolder $filename) }
-}
-
 $profileFolder = Join-Path $destinationFolder 'profile'
-if (-not (Test-Path -LiteralPath $profileFolder)) {
-    New-Item -ItemType Directory -Path $profileFolder | Out-Null
-    $sourceProfile = Join-Path $sourceFolder 'profile\new_swplayer_config.json'
-    if (-not (Test-Path -LiteralPath $sourceProfile)) { $sourceProfile = Join-Path $destinationFolder '_internal\new_swplayer_config.json' }
-    Copy-Item -LiteralPath $sourceProfile -Destination (Join-Path $profileFolder 'new_swplayer_config.json')
-    Copy-Item -LiteralPath (Join-Path $destinationFolder '_internal\new_swplayer_config.json') -Destination (Join-Path $profileFolder 'original-config.backup.json')
-    $profileConfigPath = Join-Path $profileFolder 'new_swplayer_config.json'
-    $profileConfig = Get-Content -LiteralPath $profileConfigPath -Raw -Encoding utf8 | ConvertFrom-Json
-    foreach ($playlist in $profileConfig.tracks.PSObject.Properties) {
+New-Item -ItemType Directory -Path $profileFolder -Force | Out-Null
+$profilePath = Join-Path $profileFolder 'new_swplayer_config.json'
+if (Test-Path -LiteralPath $profilePath) { Copy-Item -LiteralPath $profilePath -Destination (Join-Path $backupFolder 'settings.backup.json') }
+# Optional settings-only migration from the legacy application. This is not a
+# runtime dependency: a fresh standalone installation needs no legacy files.
+$legacyConfig = Join-Path $destinationFolder '_internal\new_swplayer_config.json'
+if (-not (Test-Path -LiteralPath $profilePath) -and (Test-Path -LiteralPath $legacyConfig)) {
+    $config = Get-Content -LiteralPath $legacyConfig -Raw -Encoding utf8 | ConvertFrom-Json
+    foreach ($playlist in $config.tracks.PSObject.Properties) {
         if ($playlist.Value.files) {
             $playlist.Value.files = @($playlist.Value.files | ForEach-Object {
                 if ([IO.Path]::IsPathRooted($_)) { $_ } else { [IO.Path]::GetFullPath((Join-Path (Join-Path $destinationFolder '_internal') $_)) }
             })
         }
+        if ($playlist.Value.path -and -not [IO.Path]::IsPathRooted($playlist.Value.path)) {
+            $playlist.Value.path = [IO.Path]::GetFullPath((Join-Path (Join-Path $destinationFolder '_internal') $playlist.Value.path))
+        }
     }
-    $profileConfig.annotation_log = Join-Path $profileFolder 'annotations.csv'
-    $profileJson = $profileConfig | ConvertTo-Json -Depth 30
-    [IO.File]::WriteAllText($profileConfigPath, $profileJson, (New-Object Text.UTF8Encoding($false)))
+    [IO.File]::WriteAllText($profilePath, ($config | ConvertTo-Json -Depth 30), (New-Object Text.UTF8Encoding($false)))
 }
-
-Set-Content -LiteralPath (Join-Path $destinationFolder 'original-player.txt') -Value '.' -Encoding utf8
-Set-Content -LiteralPath (Join-Path $destinationFolder 'original-archive.txt') -Value 'NEW_SWplayer.original.exe' -Encoding utf8
-Copy-Item -LiteralPath (Join-Path $sourceFolder 'StarwardPlayer.exe') -Destination $mainPath -Force
-foreach ($filename in @('StarwardWithBGM.exe','StarwardWithBGM.cs')) {
-    $existing = Join-Path $destinationFolder $filename
-    if (Test-Path -LiteralPath $existing) { Copy-Item -LiteralPath $existing -Destination (Join-Path $backupFolder $filename) }
-}
-Copy-Item -LiteralPath (Join-Path $sourceFolder 'StarwardWithBGM.exe') -Destination (Join-Path $destinationFolder 'StarwardWithBGM.exe') -Force
-Copy-Item -LiteralPath (Join-Path $sourceFolder 'GameLauncher.cs') -Destination (Join-Path $destinationFolder 'StarwardWithBGM.cs') -Force
-
-$installedReadme = @'
-Starward Player
-===============
-
-Open NEW_SWplayer.exe as usual. The existing Steam game launcher also opens
-this updated version automatically. Monitoring starts automatically.
-When the game closes, the player saves its settings and closes too.
-
-The Taiwan Traditional Chinese interface shows "已連線" after connecting to Starward.
-Victory/defeat music uses the game's earlier final-knockout result. The later
-log result does not restart it. Other playlists retain the original behavior.
-
-Your current settings and playlists are in profile/new_swplayer_config.json.
-The original configuration remains in _internal/new_swplayer_config.json.
-
-Keep NEW_SWplayer.original.exe, _internal, profile, and the companion .py files.
-The updated launcher needs the original packaged program and runtime to work.
-
-A Backup-before-instant-* folder contains the previous executable and a
-Restore.ps1 script. Close the music player before running that restore script.
-Close Starward as well when restoring the companion launcher.
-
-diagnostics/events.jsonl records direct outcomes and suppressed duplicate
-results. Direct state detection targets the currently inspected Steam build;
-an unsupported game update falls back to the original log result detection.
-'@
-Set-Content -LiteralPath (Join-Path $destinationFolder 'Instant-Results-Readme.txt') -Value $installedReadme -Encoding utf8
-
-$manifest = [ordered]@{
-    installed_at = (Get-Date).ToString('o')
-    launcher = $mainPath
-    original_backend = $backendPath
-    backup_folder = $backupFolder
-    launcher_sha256 = (Get-FileHash -LiteralPath $mainPath -Algorithm SHA256).Hash
-    backend_sha256 = (Get-FileHash -LiteralPath $backendPath -Algorithm SHA256).Hash
-    game_companion_launcher = (Join-Path $destinationFolder 'StarwardWithBGM.exe')
-    version = (Get-Content -LiteralPath (Join-Path $sourceFolder 'VERSION') -Raw).Trim()
-}
-$manifest | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $destinationFolder 'instant-results-install.json') -Encoding utf8
+foreach ($entry in $copies) { Copy-Item -LiteralPath (Join-Path $sourceFolder $entry.source) -Destination (Join-Path $destinationFolder $entry.destination) -Force }
+Copy-Item -LiteralPath $licenseSource -Destination (Join-Path $destinationFolder 'StarwardPlayer.BUNDLED-LICENSES.txt') -Force
+$manifest = [ordered]@{ product = 'Starward Player'; standalone = $true; version = (Get-Content -LiteralPath (Join-Path $sourceFolder 'VERSION') -Raw).Trim(); launcher = $mainName; installed_at = (Get-Date).ToString('o'); backup_folder = $backupFolder }
+$manifest | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $destinationFolder 'standalone-install.json') -Encoding utf8
 $restore = @'
 $ErrorActionPreference = 'Stop'
 $installFolder = Split-Path -Parent $PSScriptRoot
-$targetExe = Join-Path $installFolder 'NEW_SWplayer.exe'
-$active = Get-Process -Name NEW_SWplayer -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $targetExe }
-if ($active) { throw 'Close the music player before restoring. The game can stay open.' }
-$companion = Get-Process -Name StarwardWithBGM -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Join-Path $installFolder 'StarwardWithBGM.exe') }
-if ($companion) { throw 'Close Starward before restoring its companion launcher.' }
-Get-ChildItem -LiteralPath $PSScriptRoot -File | Where-Object { $_.Name -notin @('Restore.ps1','new_swplayer_config.json') } | ForEach-Object {
+foreach ($process in (Get-Process -Name NEW_SWplayer,StarwardPlayer,StarwardWithBGM -ErrorAction SilentlyContinue)) {
+    if ($process.Path -and (Split-Path -Parent $process.Path) -eq $installFolder) { throw 'Close the player and companion launcher before restoring.' }
+}
+Get-ChildItem -LiteralPath $PSScriptRoot -File | Where-Object { $_.Name -notin @('Restore.ps1','settings.backup.json') } | ForEach-Object {
     Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $installFolder $_.Name) -Force
 }
-Write-Output 'Restored the previous player executable.'
+Write-Output 'Restored previous program files. Your current settings were preserved.'
 '@
-Set-Content -LiteralPath (Join-Path $backupFolder 'Restore.ps1') -Value $restore -Encoding utf8
-
-Write-Output "Installed new player at $mainPath"
-Write-Output "Original player backup: $backupFolder"
+[IO.File]::WriteAllText((Join-Path $backupFolder 'Restore.ps1'), $restore, (New-Object Text.UTF8Encoding($false)))
+Write-Output "Installed standalone Starward Player at $mainPath"
+Write-Output "Previous files: $backupFolder"

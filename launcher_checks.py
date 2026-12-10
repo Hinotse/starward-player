@@ -52,12 +52,12 @@ def run():
     compiler = Path(os.environ["WINDIR"])/"Microsoft.NET"/"Framework64"/"v4.0.30319"/"csc.exe"
     environment = dict(os.environ, STARWARD_PLAYER_HEADLESS="1")
     results = []
-    for existing in (False, True):
+    for filename, existing in (("NEW_SWplayer.exe", False), ("NEW_SWplayer.exe", True), ("StarwardPlayer.exe", False), ("StarwardPlayer.exe", True)):
         game_folder = app/"diagnostics"/"launcher-checks"/("測試 session "+uuid.uuid4().hex)
         player_folder = game_folder/"NEW_SWplayer"
         player_folder.mkdir(parents=True)
         game_exe = game_folder/"XZYPlay.exe"
-        player_exe = player_folder/"NEW_SWplayer.exe"
+        player_exe = player_folder/filename
         for name, source, target in [("FakeGame", GAME, game_exe), ("FakePlayer", PLAYER, player_exe)]:
             code = game_folder/(name+".cs")
             code.write_text(source, encoding="utf-8")

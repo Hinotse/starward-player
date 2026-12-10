@@ -145,11 +145,15 @@ internal static class UpdateHelper
     private static string Target(string path)
     {
         string target = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar);
-        if (!File.Exists(Path.Combine(target, "NEW_SWplayer.exe")) ||
-            !File.Exists(Path.Combine(target, "NEW_SWplayer.original.exe")) ||
-            !File.Exists(Path.Combine(target, "_internal", "python311.dll")))
-            throw new UpdateFailure("not_installed", "Updates require an installed Starward Player.");
+        if ((!File.Exists(Path.Combine(target, "StarwardPlayer.exe")) && !File.Exists(Path.Combine(target, "NEW_SWplayer.exe"))) ||
+            !File.Exists(Path.Combine(target, "VERSION")))
+            throw new UpdateFailure("not_installed", "Updates require a complete Starward Player folder.");
         return target;
+    }
+
+    private static string PlayerPath(string target)
+    {
+        return Path.Combine(target, File.Exists(Path.Combine(target, "StarwardPlayer.exe")) ? "StarwardPlayer.exe" : "NEW_SWplayer.exe");
     }
 
     private static void Under(string root, string path)
@@ -159,14 +163,15 @@ internal static class UpdateHelper
             throw new UpdateFailure("invalid_package", "An update path escapes its target directory.");
     }
 
-    private static string Destination(string name)
+    private static string Destination(string name, string target)
     {
-        if (name == "StarwardPlayer.exe") return "NEW_SWplayer.exe";
+        if (name == "StarwardPlayer.exe") return Path.GetFileName(PlayerPath(target));
         if (name == "StarwardWithBGM.exe" || name == "StarwardPlayer.Updater.exe" || name == "StarwardPlayer.Diagnostics.exe") return name;
         if (name == "GameLauncher.cs") return "StarwardWithBGM.cs";
         if (name == "VERSION") return name;
         if (name.EndsWith(".py", StringComparison.OrdinalIgnoreCase)) return name;
-        if (name == "README.md" || name == "INSTALL.txt" || name == "NOTICE.txt" || name == "USAGE.txt") return "StarwardPlayer." + name;
+        if (name == "README.md" || name == "INSTALL.txt" || name == "NOTICE.txt" || name == "USAGE.txt" ||
+            name == "THIRD_PARTY_NOTICES.txt" || name == "BUNDLED-LICENSES.txt") return "StarwardPlayer." + name;
         return null;
     }
 
@@ -311,7 +316,7 @@ internal static class UpdateHelper
                 {
                     using (Process parent = Process.GetProcessById(parentPid))
                     {
-                        if (!parent.HasExited && !String.Equals(parent.MainModule.FileName, Path.Combine(target, "NEW_SWplayer.exe"), StringComparison.OrdinalIgnoreCase))
+                        if (!parent.HasExited && !String.Equals(parent.MainModule.FileName, PlayerPath(target), StringComparison.OrdinalIgnoreCase))
                             throw new UpdateFailure("invalid_target", "The waiting process is not the installed player.");
                         if (!parent.WaitForExit(30000)) throw new UpdateFailure("player_running", "The player did not finish closing.");
                     }
@@ -321,8 +326,15 @@ internal static class UpdateHelper
             }
             using (Process companion = FindRunning(Path.Combine(target, "StarwardWithBGM.exe")))
                 if (companion != null && !companion.WaitForExit(10000)) throw new UpdateFailure("game_running", "The game launcher is still active.");
-            using (Process player = FindRunning(Path.Combine(target, "NEW_SWplayer.exe")))
-                if (player != null) throw new UpdateFailure("player_running", "The player was reopened before installation.");
+            // A one-file build has a bootloader parent and a Python child.
+            // Wait for both, including temporary-runtime cleanup, before copying.
+            DateTime deadline = DateTime.UtcNow.AddSeconds(15);
+            while (true)
+            {
+                using (Process player = FindRunning(PlayerPath(target))) if (player == null) break;
+                if (DateTime.UtcNow > deadline) throw new UpdateFailure("player_running", "The player is still running.");
+                Thread.Sleep(100);
+            }
             if (GameRunning(target)) throw new UpdateFailure("game_running", "The game was reopened before installation.");
             string installedVersion = Path.Combine(target, "VERSION");
             if (File.Exists(installedVersion) && new Version(StableVersion(File.ReadAllText(installedVersion).Trim())) >= new Version(version))
@@ -332,7 +344,7 @@ internal static class UpdateHelper
             var files = new List<Dictionary<string, object>>();
             foreach (object item in (object[])manifest["files"])
             {
-                var entry = Object(item); string name = Text(entry, "path"), destination = Destination(name);
+                var entry = Object(item); string name = Text(entry, "path"), destination = Destination(name, target);
                 if (destination == null) continue;
                 string output = Path.Combine(target, destination); Under(target, output);
                 bool existed = File.Exists(output);
@@ -364,7 +376,11 @@ internal static class UpdateHelper
             WriteJson(resultPath, new { status = "installed", version = version, backup = backup });
             object restart;
             if (plan.TryGetValue("restart", out restart) && Convert.ToBoolean(restart))
-                Process.Start(new ProcessStartInfo(Path.Combine(target,"NEW_SWplayer.exe")) { WorkingDirectory = target, UseShellExecute = false });
+            {
+                var start = new ProcessStartInfo(PlayerPath(target)) { WorkingDirectory = target, UseShellExecute = false };
+                start.EnvironmentVariables["PYINSTALLER_RESET_ENVIRONMENT"] = "1";
+                Process.Start(start);
+            }
         }
         catch (Exception error)
         {

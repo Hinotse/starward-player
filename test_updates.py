@@ -70,6 +70,12 @@ class UpdateServiceTests(unittest.TestCase):
         self.assertFalse(self.service.download())
         self.assertEqual("not_installed", self.service.error)
 
+    def test_portable_folder_is_updatable_but_git_checkout_is_protected(self):
+        (self.root/"StarwardPlayer.exe").touch()
+        self.assertTrue(UpdateService(self.root, self.root/"profile").installed)
+        (self.root/".git").mkdir()
+        self.assertFalse(UpdateService(self.root, self.root/"profile").installed)
+
     def test_duplicate_operations_do_not_overlap(self):
         for state in ("checking", "downloading", "scheduling", "scheduled", "installing"):
             self.service.state = state
@@ -172,6 +178,17 @@ class UpdateHelperTests(unittest.TestCase):
         self.assertEqual(b"old-player", (Path(result["backup"])/"NEW_SWplayer.exe").read_bytes())
         for name, data in personal.items():
             self.assertEqual(data, (self.target/name).read_bytes(), name)
+
+    def test_standalone_folder_updates_without_original_runtime(self):
+        (self.target/"NEW_SWplayer.exe").rename(self.target/"StarwardPlayer.exe")
+        for name in ("NEW_SWplayer.original.exe", "_internal/python311.dll", "original-player.txt"):
+            (self.target/name).unlink()
+        (self.target/"_internal").rmdir()
+        archive = self.package()
+        self.assertEqual(0, self.call("--apply", "--plan", self.plan(archive)))
+        self.assertEqual(b"new-player", (self.target/"StarwardPlayer.exe").read_bytes())
+        self.assertFalse((self.target/"_internal").exists())
+        self.assertFalse((self.target/"NEW_SWplayer.exe").exists())
 
     def test_failed_copy_rolls_back_already_changed_files(self):
         (self.target/"modern_ui.py").mkdir()  # Deliberate destination conflict after the EXE copy.

@@ -1,49 +1,30 @@
-Starward Player v0.2.0 — Windows x64
-==================================
+Starward Player v0.3.0 — Standalone Windows x64
+===============================================
 
-安裝前
-------
-此下載檔包含 Starward Player 啟動器、介面與安裝程式。
-請先自行下載並解壓縮 NEW-SWplayer Ver1.3，保留原始 EXE 與 _internal。
-原播放器下載：
-https://starward-unofficial-tools.nasuchan0417.chatgpt.site/bgm
-
-安裝步驟
+直接使用
 --------
-1. 將本 ZIP 完整解壓縮至新的資料夾，不要直接覆蓋原播放器。
-2. 關閉 Starward 與播放器。
-3. 在解壓縮資料夾中開啟 PowerShell，執行以下指令，替換成自己的位置：
+完整解壓縮本 ZIP 到可寫入的資料夾，開啟 StarwardPlayer.exe。
+不需要 NEW-SWplayer、原始 EXE、_internal 或另外安裝 Python。
+在「偏好設定」確認遊戲資料夾，在「播放清單」加入自己的歌曲。
+本軟體不附音樂；設定及播放清單位於程式旁的 profile。
 
-   .\Install.ps1 -Destination 'C:\Games\StarWings\NEW_SWplayer'
-
-安裝程式會保留原始程式與設定備份。安裝完成後，照常使用安裝資料夾中的
-NEW_SWplayer.exe。完整功能與 Steam 連動設定請見 README.md。
-
-請保留 NEW_SWplayer.original.exe、_internal、profile 與所有隨附的 .py 檔案。
-安裝程式會自動建立本機路徑設定，不需自行修改 example 檔案。
-
-後續更新
---------
-v0.2.0 起可在播放器的「軟體更新」檢查、下載及安裝 GitHub 正式版本。
-啟動時預設自動檢查；下載與安裝仍由您決定。若遊戲正在執行，安裝會等到
-遊戲結束後進行。音樂、播放清單與設定會保留，原有程式會先備份。
-
-相容性
-------
-介面使用深色主題與台灣繁體中文。即時勝敗偵測僅支援已檢查的遊戲版本；
-若遊戲更新不相容，會回到一般遊戲紀錄偵測。此 ZIP 不含原播放器 runtime、
-遊戲資產、音樂、個人設定或已預先編譯的第三方程式。
-
-English
--------
-This is an extension package, requiring a separately obtained NEW-SWplayer
-Ver1.3 installation with its original EXE and _internal runtime directory.
-
-Extract this ZIP into a separate folder, close the game and player, and run:
+升級既有安裝
+------------
+關閉遊戲與播放器，在本解壓縮資料夾開啟 PowerShell，替換路徑後執行：
 
   .\Install.ps1 -Destination 'C:\Games\StarWings\NEW_SWplayer'
 
-Replace the destination with your existing player's folder. The installer
-creates backups and preserves existing playlists. Start the installed
-NEW_SWplayer.exe afterwards. Do not copy only StarwardPlayer.exe: it needs
-the original runtime and the companion files. See README.md for details.
+既有的 NEW_SWplayer.exe 路徑與 Steam 連動保持相容。
+現有 profile、歌曲與播放清單會保留，原有程式檔案會先備份。
+v0.2 亦可直接透過「軟體更新」安裝本版。
+
+後續版本可在「軟體更新」檢查、下載及安裝；遊戲執行中會等到遊戲
+結束後安裝。完整操作、Steam 啟動選項及相容性請見 README.md。
+
+English
+-------
+Extract the complete ZIP and run StarwardPlayer.exe. The runtime is bundled;
+no NEW-SWplayer or separate Python installation is needed. Add your own music.
+To migrate an existing installation, close the game and player, then run
+Install.ps1 -Destination <existing-player-folder>. Your settings and music
+are preserved. Third-party notices are included in BUNDLED-LICENSES.txt.

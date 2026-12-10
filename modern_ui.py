@@ -1,4 +1,4 @@
-"""Dark, Traditional Chinese (Taiwan) interface for the installed player engine."""
+"""Dark, Traditional Chinese (Taiwan) interface for Starward Player."""
 
 from collections import deque
 from datetime import datetime
@@ -11,6 +11,8 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from automatic_flow import MODE_LABELS
 from update_service import UpdateService, ERRORS, RELEASES_URL
+from app_paths import app_root
+from native_drop import FileDropBridge
 
 
 BG = "#0d131b"
@@ -48,15 +50,14 @@ def time_text(seconds):
 
 
 class PlayerWindow:
-    def __init__(self, core, legacy_gui, config, config_path, dry_run=False, preview=False):
+    def __init__(self, core, config, config_path, dry_run=False, preview=False):
         self.core = core
-        self.legacy_gui = legacy_gui
         self.config = config
         self.config["monitor_mode"] = "auto"
         self.config.setdefault("battle_shuffle", True)
         self.config.setdefault("check_updates_on_start", True)
         self.config_path = Path(config_path)
-        self.updates = UpdateService(Path(__file__).parent, self.config_path.parent)
+        self.updates = UpdateService(app_root(), self.config_path.parent)
         self.update_close_pending = False
         self.preview = preview
         self.closed = False
@@ -327,7 +328,9 @@ class PlayerWindow:
         connection.columnconfigure(0, weight=1)
         self.text(connection, "遊戲連線", 12, TEXT, True).grid(row=0, column=0, sticky="w", pady=(0, 12))
         self.text(connection, "星之翼安裝資料夾", 9, MUTED).grid(row=1, column=0, sticky="w", pady=(0, 7))
-        roots = [s.get("game_root", "") for s in self.config.get("log_sources", []) if "Steam" in s.get("name", "")]
+        roots = [s["game_root"] for s in self.config.get("log_sources", []) if s.get("game_root") and
+                 any((Path(s["game_root"])/name).is_file() for name in ("XZYPlay.exe", "XzyjpLauncher.exe"))]
+        roots += [s.get("game_root", "") for s in self.config.get("log_sources", []) if "Steam" in s.get("name", "")]
         self.game_root_var = tk.StringVar(value=roots[0] if roots else "")
         pathrow = tk.Frame(connection, bg=PANEL)
         pathrow.grid(row=2, column=0, sticky="ew")
@@ -696,7 +699,7 @@ class PlayerWindow:
     def _enable_drop(self):
         if not self.closed:
             try:
-                self.bridge = self.legacy_gui._WindowsFileDropBridge(self.root, self.drops.put)
+                self.bridge = FileDropBridge(self.root, self.drops.put)
             except Exception:
                 pass
 

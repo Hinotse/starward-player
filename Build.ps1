@@ -1,4 +1,4 @@
-param([string]$Version = '')
+param([string]$Version = '', [string]$Python = 'python')
 
 $ErrorActionPreference = 'Stop'
 $appFolder = $PSScriptRoot
@@ -19,13 +19,38 @@ using System.Reflection;
 [assembly: AssemblyInformationalVersion("$Version")]
 "@
 [IO.File]::WriteAllText($assemblyInfo, $attributes, (New-Object Text.UTF8Encoding($false)))
+& $compilerPath /nologo /target:winexe /platform:x64 /reference:System.Web.Extensions.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll "/out:$(Join-Path $appFolder 'StarwardPlayer.Updater.exe')" (Join-Path $appFolder 'UpdateHelper.cs') $assemblyInfo
+if ($LASTEXITCODE -ne 0) { throw 'The update helper could not be built.' }
 
-& $compilerPath /nologo /target:winexe /platform:x64 "/out:$(Join-Path $appFolder 'StarwardPlayer.exe')" (Join-Path $appFolder 'Host.cs') $assemblyInfo
-if ($LASTEXITCODE -ne 0) { throw 'The launcher could not be built.' }
-& $compilerPath /nologo /target:exe /platform:x64 "/out:$(Join-Path $appFolder 'StarwardPlayer.Diagnostics.exe')" (Join-Path $appFolder 'Host.cs') $assemblyInfo
+$buildPython = Join-Path $appFolder '.venv\Scripts\python.exe'
+if (-not (Test-Path -LiteralPath $buildPython)) {
+    & $Python -m venv (Join-Path $appFolder '.venv')
+    if ($LASTEXITCODE -ne 0) { throw 'Could not create the standalone build environment.' }
+}
+& $buildPython -c "import importlib.metadata as m; assert m.version('pygame-ce') == '2.5.8'; assert m.version('PyInstaller') == '6.22.3'" 2>$null
+if ($LASTEXITCODE -ne 0) {
+    & $buildPython -m pip install --only-binary=:all: -r (Join-Path $appFolder 'requirements-build.txt')
+    if ($LASTEXITCODE -ne 0) { throw 'Could not install the standalone build dependencies.' }
+}
+$licenses = Join-Path $buildFolder 'BUNDLED-LICENSES.txt'
+& $buildPython (Join-Path $appFolder 'bundle_licenses.py') $licenses
+if ($LASTEXITCODE -ne 0) { throw 'Could not collect the bundled runtime licenses.' }
+$versionInfo = Join-Path $buildFolder 'version_info.txt'
+$versionTuple = $assemblyVersion.Replace('.', ', ')
+$versionData = @"
+VSVersionInfo(ffi=FixedFileInfo(filevers=($versionTuple), prodvers=($versionTuple), mask=0x3f, flags=0x0, OS=0x40004, fileType=0x1, subtype=0x0, date=(0, 0)), kids=[StringFileInfo([StringTable('040904B0', [StringStruct('CompanyName', 'Hinotse'), StringStruct('FileDescription', 'Starward Player'), StringStruct('ProductName', 'Starward Player'), StringStruct('FileVersion', '$Version'), StringStruct('ProductVersion', '$Version')])]), VarFileInfo([VarStruct('Translation', [1033, 1200])])])
+"@
+[IO.File]::WriteAllText($versionInfo, $versionData, (New-Object Text.UTF8Encoding($false)))
+$buildLog = Join-Path $buildFolder 'pyinstaller.log'
+$previousErrorPreference = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+& $buildPython -m PyInstaller --noconfirm --onefile --windowed --noupx --name StarwardPlayer --distpath (Join-Path $buildFolder 'dist') --workpath (Join-Path $buildFolder 'pyinstaller') --specpath $buildFolder --additional-hooks-dir (Join-Path $appFolder 'build_hooks') --version-file $versionInfo --add-data "$(Join-Path $appFolder 'VERSION'):." --add-data "$(Join-Path $appFolder 'StarwardPlayer.Updater.exe'):." --add-data "${licenses}:." --exclude-module pefile --exclude-module capstone --exclude-module pygame.tests --exclude-module pygame.font --exclude-module pygame.freetype --exclude-module pygame._freetype --exclude-module pygame.image --exclude-module pygame.imageext --exclude-module pygame.midi --exclude-module pygame.pypm --exclude-module pygame.camera --exclude-module pygame._camera --exclude-module pygame._camera_opencv --exclude-module pygame.gfxdraw (Join-Path $appFolder 'bootstrap.py') *> $buildLog
+$buildResult = $LASTEXITCODE
+$ErrorActionPreference = $previousErrorPreference
+if ($buildResult -ne 0) { Get-Content -LiteralPath $buildLog -Tail 40; throw 'The standalone application could not be built.' }
+Copy-Item -LiteralPath (Join-Path $buildFolder 'dist\StarwardPlayer.exe') -Destination (Join-Path $appFolder 'StarwardPlayer.exe') -Force
+& $compilerPath /nologo /target:exe /platform:x64 "/out:$(Join-Path $appFolder 'StarwardPlayer.Diagnostics.exe')" (Join-Path $appFolder 'DiagnosticsHost.cs') $assemblyInfo
 if ($LASTEXITCODE -ne 0) { throw 'The diagnostic launcher could not be built.' }
 & $compilerPath /nologo /target:winexe /platform:x64 /reference:System.Windows.Forms.dll "/out:$(Join-Path $appFolder 'StarwardWithBGM.exe')" (Join-Path $appFolder 'GameLauncher.cs') $assemblyInfo
 if ($LASTEXITCODE -ne 0) { throw 'The game companion launcher could not be built.' }
-& $compilerPath /nologo /target:winexe /platform:x64 /reference:System.Web.Extensions.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll "/out:$(Join-Path $appFolder 'StarwardPlayer.Updater.exe')" (Join-Path $appFolder 'UpdateHelper.cs') $assemblyInfo
-if ($LASTEXITCODE -ne 0) { throw 'The update helper could not be built.' }
 Write-Output "Built $(Join-Path $appFolder 'StarwardPlayer.exe')"

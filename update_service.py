@@ -7,6 +7,7 @@ import queue
 import re
 import shutil
 import subprocess
+import sys
 import threading
 
 
@@ -26,12 +27,17 @@ def version_tuple(value):
 
 
 def current_version(root):
-    try:
-        value = (Path(root)/"VERSION").read_text(encoding="utf-8-sig").strip()
-        version_tuple(value)
-        return value
-    except (OSError, ValueError):
-        return "0.0.0"
+    candidates = [Path(root)/"VERSION"]
+    if getattr(sys, "frozen", False):
+        candidates.insert(0, Path(sys._MEIPASS)/"VERSION")
+    for path in candidates:
+        try:
+            value = path.read_text(encoding="utf-8-sig").strip()
+            version_tuple(value)
+            return value
+        except (OSError, ValueError):
+            continue
+    return "0.0.0"
 
 
 ERRORS = {
@@ -40,7 +46,7 @@ ERRORS = {
     "missing_assets": "此發佈尚未提供完整的 Windows 更新檔案。",
     "invalid_package": "更新套件不完整或格式不符，已取消安裝。",
     "checksum_mismatch": "更新檔案驗證失敗，已取消安裝。請重新下載。",
-    "not_installed": "請先將此版本安裝至 NEW-SWplayer 資料夾，再使用自動更新。",
+    "not_installed": "請完整解壓縮 Starward Player，保留執行檔、VERSION 與更新元件。",
     "player_running": "播放器仍在執行，請關閉後再試。",
     "game_running": "遊戲或啟動器仍在執行，請結束後再試。",
     "already_current": "此版本已安裝，無須再次更新。",
@@ -61,8 +67,8 @@ class UpdateService:
         self.profile = Path(profile)
         self.version = current_version(self.root)
         self.helper = self.root/"StarwardPlayer.Updater.exe"
-        self.installed = all((self.root/name).is_file() for name in (
-            "NEW_SWplayer.exe", "NEW_SWplayer.original.exe", "_internal/python311.dll"))
+        self.installed = not (self.root/".git").exists() and (self.root/"VERSION").is_file() and any((self.root/name).is_file() for name in (
+            "StarwardPlayer.exe", "NEW_SWplayer.exe"))
         self.state = "idle"
         self.error = ""
         self.release = None
@@ -157,7 +163,8 @@ class UpdateService:
             (self.profile/"update-status.json").write_text(json.dumps({"status": "starting"}), encoding="utf-8")
             self.apply_process = subprocess.Popen(
                 [str(helper_copy), "--apply", "--plan", str(plan_path), "--parent-pid", str(os.getpid())],
-                cwd=str(self.root), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                cwd=str(self.root), env=dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1"),
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             return ("scheduled" if running else "installing"), None
         return self._start("scheduling", operation)
 

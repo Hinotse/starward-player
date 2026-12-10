@@ -1,4 +1,4 @@
-"""Add direct final-KO results to the installed player's existing monitor."""
+"""Starward's audio worker: game logs, read-only state, and UI commands."""
 
 from datetime import datetime
 import json
@@ -13,10 +13,9 @@ from battle_music import choose_battle_track
 from training_flow import clear_training, set_training_phase
 
 
-def install(core, gui, player_root, app_root, event_filename="events.jsonl"):
+def install(core, app_root, event_filename="events.jsonl"):
     if getattr(core.LogBgmMonitor, "_direct_extension_installed", False):
         return
-    original_run = core.LogBgmMonitor._run
     install_automatic_flow(core)
     app_root = Path(app_root)
     event_path = app_root / "diagnostics" / event_filename
@@ -50,14 +49,16 @@ def install(core, gui, player_root, app_root, event_filename="events.jsonl"):
         try:
             if instant:
                 monitor.player.crossfade_ms = 0
-                # The stock player skips an identical path. A new match's result
-                # must still be able to restart a one-shot cue using that path.
+                # A new match must restart even when it uses the same cue file.
                 monitor.player._current = None
             monitor.player.play(track)
             success = monitor.player.dry_run or monitor.player.playing
             if success:
                 record("track_played", state=state, instant=instant, track=str(track.path))
             return success
+        except Exception as error:
+            record("playback_failed", state=state, reason=str(error))
+            return False
         finally:
             monitor.player.crossfade_ms = fade
 
@@ -204,23 +205,10 @@ def install(core, gui, player_root, app_root, event_filename="events.jsonl"):
 
     core.LogBgmMonitor._run = run
     core.LogBgmMonitor._direct_extension_installed = True
-    core.LogBgmMonitor._original_log_run = original_run
 
     def submit_command(monitor, command, value=None):
         monitor.direct_commands.put((command, value))
 
     core.LogBgmMonitor.submit_command = submit_command
 
-    original_init = gui.BgmPlayerWindow.__init__
-
-    def window_init(window, config, config_path, dry_run=False):
-        original_init(window, config, config_path, dry_run)
-        def update_title():
-            window.root.title("Starward Player — " + status["text"])
-            window.root.after(500, update_title)
-        update_title()
-        if config.get("direct_auto_start", True):
-            window.root.after(500, window.start)
-
-    gui.BgmPlayerWindow.__init__ = window_init
     record("extension_loaded")

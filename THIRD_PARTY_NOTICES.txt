@@ -1,0 +1,30 @@
+Starward Player standalone distribution
+=======================================
+
+The standalone executable bundles independently obtained open-source libraries.
+It contains no NEW-SWplayer executable, bytecode, runtime, assets or music.
+
+CPython -- Python Software Foundation License and included component licenses
+https://www.python.org/
+https://github.com/python/cpython
+
+Tcl/Tk -- Tcl/Tk licenses
+https://www.tcl.tk/
+https://github.com/tcltk/tcl
+https://github.com/tcltk/tk
+
+pygame-ce -- GNU LGPL 2.1 or later
+https://github.com/pygame-community/pygame-ce/tree/2.5.8
+https://pypi.org/project/pygame-ce/2.5.8/
+pygame-ce and its SDL/audio/image dependencies are unmodified upstream binaries.
+Their source and redistribution notices accompany the build in BUNDLED-LICENSES.txt.
+To replace them, install your modified compatible pygame-ce package in the build
+environment and rebuild the executable using the supplied project source.
+
+PyInstaller -- GPL 2.0 with bootloader exception; some files Apache 2.0
+https://pyinstaller.org/en/stable/license.html
+https://github.com/pyinstaller/pyinstaller
+
+Complete bundled dependency license texts: BUNDLED-LICENSES.txt.
+The release build generates that file from CPython, Tcl/Tk and the checksum-
+verified pygame-ce source distribution, including its dependency notices.
