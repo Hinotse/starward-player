@@ -1,4 +1,4 @@
-Starward Player v0.1.1 — Windows x64
+Starward Player v0.2.0 — Windows x64
 ==================================
 
 安裝前
@@ -21,6 +21,12 @@ NEW_SWplayer.exe。完整功能與 Steam 連動設定請見 README.md。
 
 請保留 NEW_SWplayer.original.exe、_internal、profile 與所有隨附的 .py 檔案。
 安裝程式會自動建立本機路徑設定，不需自行修改 example 檔案。
+
+後續更新
+--------
+v0.2.0 起可在播放器的「軟體更新」檢查、下載及安裝 GitHub 正式版本。
+啟動時預設自動檢查；下載與安裝仍由您決定。若遊戲正在執行，安裝會等到
+遊戲結束後進行。音樂、播放清單與設定會保留，原有程式會先備份。
 
 相容性
 ------

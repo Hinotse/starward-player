@@ -4,6 +4,7 @@ $ErrorActionPreference = 'Stop'
 $appFolder = $PSScriptRoot
 if (-not $Version) { $Version = (Get-Content -LiteralPath (Join-Path $appFolder 'VERSION') -Raw).Trim() }
 if ($Version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$') { throw 'Use a semantic version such as 0.1.0.' }
+if ($Version -ne (Get-Content -LiteralPath (Join-Path $appFolder 'VERSION') -Raw).Trim()) { throw 'Update the VERSION file before packaging that version.' }
 $dirty = @(git -C $appFolder status --porcelain)
 if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the source checkout.' }
 if ($dirty.Count) { throw 'Commit source changes before creating a release package.' }
@@ -23,10 +24,10 @@ New-Item -ItemType Directory -Path $releaseFolder -Force | Out-Null
 # Explicit list: personal settings, music and original program files never enter
 # this package. GameLauncher.cs is used by the existing installation script.
 $files = @(
-    'StarwardPlayer.exe','StarwardPlayer.Diagnostics.exe','StarwardWithBGM.exe',
+    'StarwardPlayer.exe','StarwardPlayer.Diagnostics.exe','StarwardWithBGM.exe','StarwardPlayer.Updater.exe',
     'Install.ps1','GameLauncher.cs','bootstrap.py','modern_ui.py','player_extension.py',
     'automatic_flow.py','battle_music.py','training_flow.py','state_source.py','runtime_inspector.py',
-    'outcome_observer.py','result_gate.py','game_lifecycle.py',
+    'outcome_observer.py','result_gate.py','game_lifecycle.py','update_service.py',
     'integration_checks.py','ui_checks.py','README.md','NOTICE.txt','USAGE.txt',
     'INSTALL.txt','VERSION','original-player.example.txt','original-archive.example.txt'
 )

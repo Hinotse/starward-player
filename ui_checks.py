@@ -42,6 +42,27 @@ def run(window, app_root):
         saved = json.loads(window.config_path.read_text(encoding="utf-8"))
         assert saved["ui_language"] == "zh-TW"
         checks.append("Traditional Chinese Taiwan settings persist")
+        window.show("updates")
+        contained(window.update_action, window.views, "Update controls at minimum size")
+        assert window.updates.version != "0.0.0"
+        original_auto = window.config["check_updates_on_start"]
+        window.update_auto_var.set(False)
+        window.change_update_check()
+        saved = json.loads(window.config_path.read_text(encoding="utf-8"))
+        assert saved["check_updates_on_start"] is False
+        window.update_auto_var.set(original_auto)
+        window.change_update_check()
+        checks.append("Startup update preference persists")
+        service = window.updates
+        service.release = {"version": "0.3.0", "notes": "更新說明\n測試繁體中文與長篇說明。"*40}
+        for state, enabled in (("available", True), ("downloading", False), ("ready", True), ("scheduled", False), ("error", False), ("current", False)):
+            service.state = state
+            window._render_updates()
+            assert (str(window.update_action.cget("state")) == "normal") == enabled
+            contained(window.update_action, window.views, "Update action in "+state+" state")
+        checks.append("Release notes and update state controls render without installation")
+        service.state, service.release = "idle", None
+        window._render_updates()
         window.show("playlists")
         window.select_category("IN_GAME")
         window.root.update_idletasks()

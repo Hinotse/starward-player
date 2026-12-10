@@ -21,6 +21,7 @@ Starward（星之翼）的 Windows 配樂播放器介面與即時勝敗擴充功
 - OBS 曲名與播放狀態文字輸出。
 - 自動開始監聽，依遊戲事件自動適應排位、休閒與自訂對戰，無須手動選擇模式。
 - 隨遊戲啟動播放器，遊戲關閉時儲存設定並自動結束播放器。
+- 從 GitHub Releases 自動檢查新版，在「軟體更新」下載並安裝，保留音樂與設定。
 - 介面不提供迷你播放器。
 
 ## 必要條件
@@ -72,6 +73,16 @@ Starward（星之翼）的 Windows 配樂播放器介面與即時勝敗擴充功
 
 訓練場每次進入時同樣選取一首對戰配樂；重設訓練不會重新抽歌，也不會因練習擊倒而播放勝敗配樂。離開訓練場後回到大廳配樂。
 
+## 軟體更新
+
+從 v0.2.0 開始，播放器預設在啟動後於背景檢查此儲存庫的最新正式 GitHub Release；可在「軟體更新」關閉自動檢查，也可隨時手動檢查。檢查失敗不會中斷播放。預覽與測試模式不會自動連線。
+
+找到新版本後，按「下載更新」，待下載與 SHA-256 驗證完成後再按「安裝更新」。遊戲未執行時，播放器會儲存設定、關閉、安裝並重新開啟；遊戲執行中則排定在遊戲結束後安裝，並維持關閉。下載與安裝都由使用者按鈕觸發，不會在背景自行覆蓋程式。
+
+更新只替換本專案的啟動器與支援程式，保留 `profile`、音樂、原始播放器、runtime 與本機路徑設定。安裝前會建立 `Backup-before-update-*` 備份，複製失敗時會嘗試還原；結果記錄於 `profile/update-status.json`。更新必須使用已透過 `Install.ps1` 安裝的版本，來源 checkout 只能檢查新版。
+
+發佈新版時，請增加 `VERSION`，在乾淨的提交執行 `.\Package.ps1`，建立對應的 `vX.Y.Z` 正式 GitHub Release，並同時上傳 `StarwardPlayer-vX.Y.Z-win-x64.zip` 與 `SHA256SUMS.txt`。將該 Release 設為最新正式版後，現有播放器便可偵測。預發行版不會被自動選中。
+
 ## 開發與測試
 
 純邏輯測試需要 Windows 上的 Python 3.11 或更新版本：
@@ -104,6 +115,8 @@ Copy-Item original-archive.example.txt original-archive.txt
 | `Host.cs` | 使用既有 runtime 的 Windows 啟動器 |
 | `GameLauncher.cs` | 隨遊戲啟動播放器、轉送遊戲參數與結束通知 |
 | `game_lifecycle.py` | 遊戲程序生命週期與正常關閉處理 |
+| `update_service.py` | 背景檢查 GitHub Releases、下載與更新排程 |
+| `UpdateHelper.cs` | 更新驗證、遊戲結束後安裝、備份與還原 |
 | `bootstrap.py` | 載入原播放器並啟用新介面 |
 | `modern_ui.py` | 深色台灣繁體中文介面 |
 | `player_extension.py` | 播放執行緒、控制指令與即時結果整合 |

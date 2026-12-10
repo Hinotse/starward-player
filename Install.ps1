@@ -31,7 +31,7 @@ if (-not (Test-Path -LiteralPath $backendPath)) {
     Copy-Item -LiteralPath $mainPath -Destination $backendPath
 }
 
-$supportFiles = @('bootstrap.py','player_extension.py','state_source.py','result_gate.py','runtime_inspector.py','outcome_observer.py','integration_checks.py','modern_ui.py','ui_checks.py','automatic_flow.py','game_lifecycle.py','battle_music.py','training_flow.py')
+$supportFiles = @('bootstrap.py','player_extension.py','state_source.py','result_gate.py','runtime_inspector.py','outcome_observer.py','integration_checks.py','modern_ui.py','ui_checks.py','automatic_flow.py','game_lifecycle.py','battle_music.py','training_flow.py','update_service.py','StarwardPlayer.Updater.exe','VERSION')
 foreach ($filename in $supportFiles) {
     $targetPath = Join-Path $destinationFolder $filename
     if (Test-Path -LiteralPath $targetPath) { Copy-Item -LiteralPath $targetPath -Destination (Join-Path $backupFolder $filename) }
@@ -109,6 +109,7 @@ $manifest = [ordered]@{
     launcher_sha256 = (Get-FileHash -LiteralPath $mainPath -Algorithm SHA256).Hash
     backend_sha256 = (Get-FileHash -LiteralPath $backendPath -Algorithm SHA256).Hash
     game_companion_launcher = (Join-Path $destinationFolder 'StarwardWithBGM.exe')
+    version = (Get-Content -LiteralPath (Join-Path $sourceFolder 'VERSION') -Raw).Trim()
 }
 $manifest | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $destinationFolder 'instant-results-install.json') -Encoding utf8
 $restore = @'

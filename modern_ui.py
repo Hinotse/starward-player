@@ -5,10 +5,12 @@ from datetime import datetime
 from pathlib import Path
 import copy
 import json
+import os
 import queue
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from automatic_flow import MODE_LABELS
+from update_service import UpdateService, ERRORS, RELEASES_URL
 
 
 BG = "#0d131b"
@@ -52,7 +54,10 @@ class PlayerWindow:
         self.config = config
         self.config["monitor_mode"] = "auto"
         self.config.setdefault("battle_shuffle", True)
+        self.config.setdefault("check_updates_on_start", True)
         self.config_path = Path(config_path)
+        self.updates = UpdateService(Path(__file__).parent, self.config_path.parent)
+        self.update_close_pending = False
         self.preview = preview
         self.closed = False
         self.root = tk.Tk()
@@ -90,6 +95,8 @@ class PlayerWindow:
         self.root.after(100, self._dark_title)
         self.root.bind("<space>", self._space)
         self.root.bind("<Control-o>", lambda _: self.add_files())
+        if not preview and not dry_run and self.config_path.parent.name == "profile" and config["check_updates_on_start"]:
+            self.root.after(2000, self.check_updates)
 
     def _style(self):
         style = ttk.Style(self.root)
@@ -151,7 +158,7 @@ class PlayerWindow:
         self.text(brand, "Player", 13, TEXT, True).pack(anchor="w", pady=(0, 10))
         self.text(brand, "星之翼自訂配樂", 9, MUTED).pack(anchor="w")
         self.nav_buttons = {}
-        for row, (key, label) in enumerate([("overview", "播放總覽"), ("playlists", "播放清單"), ("settings", "偏好設定")], 1):
+        for row, (key, label) in enumerate([("overview", "播放總覽"), ("playlists", "播放清單"), ("settings", "偏好設定"), ("updates", "軟體更新")], 1):
             button = self.button(sidebar, label, lambda k=key: self.show(k), anchor="w")
             button.grid(row=row, column=0, sticky="ew", padx=12, pady=4)
             self.nav_buttons[key] = button
@@ -179,12 +186,14 @@ class PlayerWindow:
         self.overview = tk.Frame(self.views, bg=BG)
         self.playlists_view = tk.Frame(self.views, bg=BG)
         self.settings_view = tk.Frame(self.views, bg=BG)
-        self.pages = {"overview": self.overview, "playlists": self.playlists_view, "settings": self.settings_view}
+        self.updates_view = tk.Frame(self.views, bg=BG)
+        self.pages = {"overview": self.overview, "playlists": self.playlists_view, "settings": self.settings_view, "updates": self.updates_view}
         for page in self.pages.values():
             page.grid(row=0, column=0, sticky="nsew")
         self._overview()
         self._playlists()
         self._settings()
+        self._updates_page()
         self._transport()
         self.show("overview")
 
@@ -407,10 +416,112 @@ class PlayerWindow:
         self.command("listening", self.listening)
         self._activity("已開始自動切換" if self.listening else "已暫停自動切換")
 
+    def _updates_page(self):
+        page = self.updates_view
+        page.columnconfigure(0, weight=1)
+        page.rowconfigure(1, weight=1)
+        info = self.card(page)
+        info.grid(row=0, column=0, sticky="ew", pady=(0, 14))
+        info.columnconfigure(0, weight=1)
+        self.text(info, "Starward Player", 15, TEXT, True).grid(row=0, column=0, sticky="w")
+        self.text(info, "目前版本  v"+self.updates.version, 10, MUTED).grid(row=1, column=0, sticky="w", pady=(5, 12))
+        self.check_update_button = self.button(info, "檢查更新", self.check_updates, small=True)
+        self.check_update_button.grid(row=0, column=1, rowspan=2, padx=(15, 0))
+        self.update_auto_var = tk.BooleanVar(value=self.config["check_updates_on_start"])
+        tk.Checkbutton(info, text="啟動時自動檢查更新", variable=self.update_auto_var, command=self.change_update_check,
+                       bg=PANEL, fg=MUTED, activebackground=PANEL, activeforeground=TEXT, selectcolor=INPUT,
+                       bd=0, highlightthickness=0).grid(row=2, column=0, columnspan=2, sticky="w")
+        detail = self.card(page)
+        detail.grid(row=1, column=0, sticky="nsew")
+        detail.columnconfigure(0, weight=1)
+        detail.rowconfigure(2, weight=1)
+        self.update_status = self.text(detail, "尚未檢查更新", 13, TEXT, True, anchor="w", wraplength=620, justify="left")
+        self.update_status.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        self.update_detail = self.text(detail, "從 GitHub Releases 取得最新的正式版本。", 9, MUTED, anchor="w", wraplength=620, justify="left")
+        self.update_detail.grid(row=1, column=0, sticky="ew", pady=(0, 12))
+        notes = tk.Frame(detail, bg=INPUT)
+        notes.grid(row=2, column=0, sticky="nsew")
+        notes.columnconfigure(0, weight=1)
+        notes.rowconfigure(0, weight=1)
+        self.update_notes = tk.Text(notes, height=5, width=25, wrap="word", bg=INPUT, fg=MUTED, font=(FONT, 10),
+                                    relief="flat", bd=0, padx=12, pady=10, highlightthickness=0, state="disabled")
+        self.update_notes.grid(row=0, column=0, sticky="nsew")
+        scroll = ttk.Scrollbar(notes, orient="vertical", command=self.update_notes.yview, style="SW.Vertical.TScrollbar")
+        scroll.grid(row=0, column=1, sticky="ns")
+        self.update_notes.configure(yscrollcommand=scroll.set)
+        self.update_progress = ttk.Progressbar(detail, mode="indeterminate", style="SW.Horizontal.TProgressbar")
+        self.update_progress.grid(row=3, column=0, sticky="ew", pady=(12, 0))
+        buttons = tk.Frame(detail, bg=PANEL)
+        buttons.grid(row=4, column=0, sticky="ew", pady=(12, 0))
+        self.update_action = self.button(buttons, "下載更新", self.update_action_click, primary=True, small=True)
+        self.update_action.pack(side="left")
+        self.button(buttons, "GitHub 發佈頁面 ↗", lambda: os.startfile(RELEASES_URL), small=True).pack(side="right")
+        self.text(page, "更新會保留音樂、播放清單與偏好設定。安裝前會備份原有程式。", 8, QUIET,
+                  anchor="w", wraplength=620, justify="left").grid(row=2, column=0, sticky="ew", pady=(12, 0))
+        self._render_updates()
+
+    def change_update_check(self):
+        self.config["check_updates_on_start"] = self.update_auto_var.get()
+        self._save()
+
+    def check_updates(self):
+        if not self.closed and self.updates.check():
+            self._render_updates()
+
+    def update_action_click(self):
+        if self.updates.state == "available":
+            self.updates.download()
+        elif self.updates.state == "ready":
+            self.updates.install()
+        self._render_updates()
+
+    def _render_updates(self):
+        service = self.updates
+        version = service.release.get("version", "") if service.release else ""
+        statuses = {
+            "idle": ("尚未檢查更新", "從 GitHub Releases 取得最新的正式版本。"),
+            "checking": ("正在檢查更新…", "正在連線至 GitHub，播放會繼續。"),
+            "current": ("目前已是最新版本", "目前版本  v"+service.version),
+            "available": ("有新版本可用  v"+version, "下載後，您可以選擇安裝更新。"),
+            "downloading": ("正在下載並驗證更新…", "播放會繼續，完成後即可安裝。"),
+            "ready": ("更新已準備就緒  v"+version, "按下安裝後，播放器會重新啟動。若遊戲正在執行，會等到遊戲結束後再安裝。"),
+            "scheduling": ("正在安排安裝…", "正在確認遊戲狀態。"),
+            "scheduled": ("已排定更新", "遊戲結束後會自動安裝，您可以繼續遊玩。"),
+            "installing": ("即將安裝更新…", "播放器正在儲存設定並關閉。"),
+            "error": ("更新未完成", ERRORS.get(service.error, ERRORS["install_failed"])),
+        }
+        title, detail = statuses[service.state]
+        if service.state == "idle" and service.last_result.get("status") == "installed":
+            title, detail = "已更新至 v"+service.version, "您的音樂與設定已保留。"
+        elif service.state == "idle" and service.last_result.get("status") == "error":
+            title = "上次更新未完成"
+            detail = ERRORS.get(service.last_result.get("code"), ERRORS["install_failed"])
+        self.update_status.configure(text=title, fg=RED if service.state == "error" else TEXT)
+        self.update_detail.configure(text=detail)
+        working = service.state in ("checking", "downloading", "scheduling")
+        if working:
+            self.update_progress.grid()
+            self.update_progress.start(12)
+        else:
+            self.update_progress.stop()
+            self.update_progress.grid_remove()
+        locked = working or service.state in ("scheduled", "installing")
+        self.check_update_button.configure(state="disabled" if locked else "normal")
+        self.update_action.configure(text="安裝更新" if service.state == "ready" else "下載更新",
+                                     state="normal" if service.state in ("available", "ready") else "disabled")
+        self.update_notes.configure(state="normal")
+        self.update_notes.delete("1.0", "end")
+        self.update_notes.insert("1.0", (service.release.get("notes") or "此版本未提供更新說明。") if service.release else "檢查更新後，這裡會顯示新版本的更新說明。")
+        self.update_notes.configure(state="disabled")
+        self.nav_buttons["updates"].configure(text="軟體更新  ●" if service.state in ("available", "ready") else "軟體更新")
+        if service.state == "installing" and not self.update_close_pending:
+            self.update_close_pending = True
+            self.root.after(250, self.close)
+
     def show(self, view):
         self.view = view
         self.pages[view].tkraise()
-        labels = {"overview": ("播放總覽", "讓配樂跟上每一場對戰。"), "playlists": ("播放清單", "為每個遊戲階段安排配樂。"), "settings": ("偏好設定", "調整遊戲連線與播放方式。")}
+        labels = {"overview": ("播放總覽", "讓配樂跟上每一場對戰。"), "playlists": ("播放清單", "為每個遊戲階段安排配樂。"), "settings": ("偏好設定", "調整遊戲連線與播放方式。"), "updates": ("軟體更新", "從 GitHub 取得 Starward Player 的最新版本。")}
         self.heading.configure(text=labels[view][0])
         self.subtitle.configure(text=labels[view][1])
         for key, button in self.nav_buttons.items():
@@ -604,6 +715,8 @@ class PlayerWindow:
     def _poll(self):
         if self.closed:
             return
+        if self.updates.poll():
+            self._render_updates()
         while True:
             try:
                 event = self.events.get_nowait()

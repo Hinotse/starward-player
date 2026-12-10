@@ -26,4 +26,6 @@ if ($LASTEXITCODE -ne 0) { throw 'The launcher could not be built.' }
 if ($LASTEXITCODE -ne 0) { throw 'The diagnostic launcher could not be built.' }
 & $compilerPath /nologo /target:winexe /platform:x64 /reference:System.Windows.Forms.dll "/out:$(Join-Path $appFolder 'StarwardWithBGM.exe')" (Join-Path $appFolder 'GameLauncher.cs') $assemblyInfo
 if ($LASTEXITCODE -ne 0) { throw 'The game companion launcher could not be built.' }
+& $compilerPath /nologo /target:winexe /platform:x64 /reference:System.Web.Extensions.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll "/out:$(Join-Path $appFolder 'StarwardPlayer.Updater.exe')" (Join-Path $appFolder 'UpdateHelper.cs') $assemblyInfo
+if ($LASTEXITCODE -ne 0) { throw 'The update helper could not be built.' }
 Write-Output "Built $(Join-Path $appFolder 'StarwardPlayer.exe')"

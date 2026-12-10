@@ -1,0 +1,228 @@
+"""Offline update checks, package validation and installation/rollback tests."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+import unittest
+from unittest.mock import Mock
+import zipfile
+
+from update_service import UpdateService, REPOSITORY, version_tuple
+
+
+ROOT = Path(__file__).resolve().parent
+HELPER = ROOT/"StarwardPlayer.Updater.exe"
+
+
+class UpdateServiceTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+        (self.root/"VERSION").write_text("0.2.0", encoding="utf-8")
+        self.service = UpdateService(self.root, self.root/"profile")
+
+    def finish(self):
+        self.service.worker.join(timeout=3)
+        self.assertFalse(self.service.worker.is_alive())
+        self.service.poll()
+
+    def test_numeric_version_comparison_and_stable_only(self):
+        self.assertGreater(version_tuple("v0.10.0"), version_tuple("0.2.9"))
+        for value in ("1.0", "0.3.0-beta", "../1.0.0"):
+            with self.assertRaises(ValueError):
+                version_tuple(value)
+
+    def test_newer_current_and_older_releases(self):
+        for version, state in (("0.3.0", "available"), ("0.2.0", "current"), ("0.1.1", "current")):
+            self.service._call = Mock(return_value={"version": version, "repository": REPOSITORY})
+            self.service.check()
+            self.finish()
+            self.assertEqual(state, self.service.state)
+
+    def test_failed_check_leaves_player_usable_and_can_retry(self):
+        self.service._call = Mock(side_effect=OSError("offline"))
+        self.service.check()
+        self.finish()
+        self.assertEqual("error", self.service.state)
+        self.assertEqual("network_error", self.service.error)
+        self.service._call = Mock(return_value={"version": "0.2.0", "repository": REPOSITORY})
+        self.service.check()
+        self.finish()
+        self.assertEqual("current", self.service.state)
+
+    def test_bad_metadata_does_not_leave_check_stuck(self):
+        self.service._call = Mock(return_value={"repository": "another/repo", "version": "0.3.0"})
+        self.service.check()
+        self.finish()
+        self.assertEqual("invalid_release", self.service.error)
+        self.service._call = Mock(return_value={"repository": REPOSITORY})
+        self.service.check()
+        self.finish()
+        self.assertEqual("error", self.service.state)
+
+    def test_no_install_for_source_checkout(self):
+        self.service.state, self.service.release = "available", {"version": "0.3.0"}
+        self.assertFalse(self.service.download())
+        self.assertEqual("not_installed", self.service.error)
+
+    def test_duplicate_operations_do_not_overlap(self):
+        for state in ("checking", "downloading", "scheduling", "scheduled", "installing"):
+            self.service.state = state
+            self.assertFalse(self.service.check())
+
+    def test_scheduled_install_waits_for_helper_before_closing(self):
+        self.service.state = "scheduled"
+        self.service.apply_process = Mock()
+        self.service.apply_process.poll.return_value = None
+        self.service._read_result = Mock(return_value={"status": "waiting"})
+        self.assertFalse(self.service.poll())
+        self.assertEqual("scheduled", self.service.state)
+        self.service._read_result.return_value = {"status": "closing"}
+        self.assertTrue(self.service.poll())
+        self.assertEqual("installing", self.service.state)
+
+
+@unittest.skipUnless(os.name == "nt" and HELPER.is_file(), "Build.ps1 is needed for Windows updater checks")
+class UpdateHelperTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="Starward-update-test-")
+        self.addCleanup(self.temp.cleanup)
+        self.folder = Path(self.temp.name)
+        self.target = self.folder/"NEW_SWplayer"
+        self.target.mkdir()
+        for name, data in {"NEW_SWplayer.exe": b"old-player", "NEW_SWplayer.original.exe": b"original-backend",
+                           "_internal/python311.dll": b"original-runtime", "VERSION": b"0.2.0",
+                           "profile/new_swplayer_config.json": b'{"music":"personal"}',
+                           "Sound/music.ogg": b"personal-music", "original-player.txt": b"."}.items():
+            path = self.target/name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        self.job = self.target/"profile"/"updates"/"test-job"
+        self.job.mkdir(parents=True)
+
+    def package(self, changes=None, extra=None, wrong_hash=False):
+        files = {"StarwardPlayer.exe": b"new-player", "modern_ui.py": b"new-ui", "bootstrap.py": b"new-bootstrap",
+                 "StarwardWithBGM.exe": b"new-game-launcher", "StarwardPlayer.Updater.exe": b"new-updater",
+                 "update_service.py": b"new-update-service", "VERSION": b"0.3.0"}
+        files.update(changes or {})
+        manifest = {"product": "Starward Player", "platform": "windows-x64", "version": "0.3.0", "files": [
+            {"path": name, "sha256": hashlib.sha256(data).hexdigest()} for name, data in files.items()]}
+        if wrong_hash:
+            manifest["files"][0]["sha256"] = "0"*64
+        archive = self.job/"StarwardPlayer-v0.3.0-win-x64.zip"
+        with zipfile.ZipFile(archive, "w") as output:
+            for name, data in files.items():
+                output.writestr("StarwardPlayer-v0.3.0-win-x64/"+name, data)
+            output.writestr("StarwardPlayer-v0.3.0-win-x64/release-manifest.json", json.dumps(manifest))
+            for name, data in (extra or {}).items():
+                output.writestr(name, data)
+        return archive
+
+    def call(self, *arguments):
+        result = subprocess.run([str(HELPER), *map(str, arguments)], creationflags=subprocess.CREATE_NO_WINDOW, timeout=15)
+        return result.returncode
+
+    def verify(self, archive):
+        output = self.job/"verify.json"
+        code = self.call("--verify", "--zip", archive, "--stage", self.job/"verify", "--version", "0.3.0", "--output", output)
+        return code, json.loads(output.read_text(encoding="utf-8-sig"))
+
+    def plan(self, archive):
+        plan = {"target": str(self.target), "job": str(self.job), "stage": str(self.job/"package"),
+                "zip": str(archive), "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(), "version": "0.3.0", "restart": False}
+        path = self.job/"plan.json"
+        path.write_text(json.dumps(plan), encoding="utf-8")
+        return path
+
+    def test_valid_package_verifies(self):
+        code, response = self.verify(self.package())
+        self.assertEqual(0, code, response)
+        self.assertEqual("verified", response["status"])
+
+    def test_changed_package_content_is_rejected(self):
+        code, response = self.verify(self.package(wrong_hash=True))
+        self.assertEqual(1, code)
+        self.assertEqual("checksum_mismatch", response["code"])
+
+    def test_archive_escape_is_rejected(self):
+        code, response = self.verify(self.package(extra={"StarwardPlayer-v0.3.0-win-x64/../../escape.py": b"bad"}))
+        self.assertEqual(1, code)
+        self.assertEqual("invalid_package", response["code"])
+        self.assertFalse((self.folder/"escape.py").exists())
+
+    def test_undeclared_file_is_rejected(self):
+        code, response = self.verify(self.package(extra={"StarwardPlayer-v0.3.0-win-x64/unlisted.py": b"bad"}))
+        self.assertEqual(1, code)
+        self.assertEqual("invalid_package", response["code"])
+
+    def test_install_updates_code_preserves_user_files_and_backs_up(self):
+        archive = self.package()
+        personal = {name: (self.target/name).read_bytes() for name in (
+            "NEW_SWplayer.original.exe", "_internal/python311.dll", "profile/new_swplayer_config.json", "Sound/music.ogg", "original-player.txt")}
+        self.assertEqual(0, self.call("--apply", "--plan", self.plan(archive)))
+        result = json.loads((self.target/"profile/update-status.json").read_text())
+        self.assertEqual("installed", result["status"])
+        self.assertEqual(b"new-player", (self.target/"NEW_SWplayer.exe").read_bytes())
+        self.assertEqual(b"0.3.0", (self.target/"VERSION").read_bytes())
+        self.assertEqual(b"old-player", (Path(result["backup"])/"NEW_SWplayer.exe").read_bytes())
+        for name, data in personal.items():
+            self.assertEqual(data, (self.target/name).read_bytes(), name)
+
+    def test_failed_copy_rolls_back_already_changed_files(self):
+        (self.target/"modern_ui.py").mkdir()  # Deliberate destination conflict after the EXE copy.
+        archive = self.package()
+        self.assertEqual(1, self.call("--apply", "--plan", self.plan(archive)))
+        self.assertEqual(b"old-player", (self.target/"NEW_SWplayer.exe").read_bytes())
+        self.assertEqual(b"0.2.0", (self.target/"VERSION").read_bytes())
+        result = json.loads((self.target/"profile/update-status.json").read_text())
+        self.assertEqual("error", result["status"])
+
+    def test_cached_zip_tampering_is_rejected_before_copy(self):
+        archive = self.package()
+        plan = self.plan(archive)
+        archive.write_bytes(archive.read_bytes()+b"changed")
+        self.assertEqual(1, self.call("--apply", "--plan", plan))
+        result = json.loads((self.target/"profile/update-status.json").read_text())
+        self.assertEqual("checksum_mismatch", result["code"])
+        self.assertEqual(b"old-player", (self.target/"NEW_SWplayer.exe").read_bytes())
+
+    def test_downgrades_are_rejected(self):
+        (self.target/"VERSION").write_text("0.4.0")
+        archive = self.package()
+        self.assertEqual(1, self.call("--apply", "--plan", self.plan(archive)))
+        result = json.loads((self.target/"profile/update-status.json").read_text())
+        self.assertEqual("already_current", result["code"])
+        self.assertEqual(b"old-player", (self.target/"NEW_SWplayer.exe").read_bytes())
+
+    def test_running_game_defers_installation(self):
+        source = self.folder/"FakeGame.cs"
+        source.write_text("class FakeGame { static void Main() { System.Threading.Thread.Sleep(1800); } }")
+        compiler = Path(os.environ["WINDIR"])/"Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+        game_exe = self.folder/"XZYPlay.exe"
+        subprocess.run([str(compiler), "/nologo", "/target:winexe", "/out:"+str(game_exe), str(source)], check=True,
+                       creationflags=subprocess.CREATE_NO_WINDOW, capture_output=True)
+        archive = self.package()
+        game = subprocess.Popen([str(game_exe)], creationflags=subprocess.CREATE_NO_WINDOW)
+        apply = subprocess.Popen([str(HELPER), "--apply", "--plan", str(self.plan(archive))], creationflags=subprocess.CREATE_NO_WINDOW)
+        try:
+            time.sleep(.4)
+            self.assertIsNone(apply.poll())
+            self.assertEqual(b"old-player", (self.target/"NEW_SWplayer.exe").read_bytes())
+            self.assertEqual("waiting", json.loads((self.target/"profile/update-status.json").read_text())["status"])
+            game.wait(timeout=5)
+            self.assertEqual(0, apply.wait(timeout=8))
+            self.assertEqual(b"new-player", (self.target/"NEW_SWplayer.exe").read_bytes())
+        finally:
+            for process in (game, apply):
+                if process.poll() is None:
+                    process.kill()
+                process.wait()
+
+
+if __name__ == "__main__":
+    unittest.main()
