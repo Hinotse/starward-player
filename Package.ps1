@@ -25,7 +25,7 @@ New-Item -ItemType Directory -Path $releaseFolder -Force | Out-Null
 $files = @(
     'StarwardPlayer.exe','StarwardPlayer.Diagnostics.exe','StarwardWithBGM.exe',
     'Install.ps1','GameLauncher.cs','bootstrap.py','modern_ui.py','player_extension.py',
-    'automatic_flow.py','battle_music.py','state_source.py','runtime_inspector.py',
+    'automatic_flow.py','battle_music.py','training_flow.py','state_source.py','runtime_inspector.py',
     'outcome_observer.py','result_gate.py','game_lifecycle.py',
     'integration_checks.py','ui_checks.py','README.md','NOTICE.txt','USAGE.txt',
     'INSTALL.txt','VERSION','original-player.example.txt','original-archive.example.txt'

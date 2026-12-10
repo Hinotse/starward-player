@@ -52,7 +52,7 @@ def run(core, extension, original_config, app_root):
                     elapsed = time.monotonic()-begin
                     if stage[0] == 0:
                         stage[0] = 1
-                        return [("Test", log_path, line) for line in prefix + ["[UI_LOG] PageBattleLoading.prefab IsShow:True", "ON GAME START"]]
+                        return [("Test", log_path, line) for line in prefix + ["[UI_LOG] PageBattleLoading.prefab IsShow:True", "LoadSceneAsync: trainingV2", "ON GAME START"]]
                     if stage[0] == 1 and elapsed > 0.12:
                         stage[0] = 2
                         return [("Test", log_path, "ON BATTLE END PUSH"),
@@ -112,10 +112,11 @@ def run(core, extension, original_config, app_root):
             assert monitor.thread is None
             outcomes.append({"mode": mode, "outcome": outcome, "direct_detection": with_direct, "result_play_count": len(result_calls), "mixer_started": True, "serialized_playback": True})
         battle_order = check_battle_order(core, extension, original_config, app_root, play_calls)
+        training = check_training(core, extension, original_config, app_root, play_calls)
     finally:
         extension.StateSource = original_source
         core.AudioPlayer.play = original_play
-    report = {"passed": True, "cases": outcomes, "battle_order_checks": battle_order, "audio_driver": "dummy"}
+    report = {"passed": True, "cases": outcomes, "battle_order_checks": battle_order, "training_checks": training, "audio_driver": "dummy"}
     (Path(app_root) / "diagnostics" / "integration-checks.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print("Integration checks passed", json.dumps(report))
 
@@ -176,6 +177,84 @@ def check_battle_order(core, extension, original_config, app_root, play_calls):
                 assert songs == files+[files[0]], songs
             results.append({"shuffle": shuffle, "matches": matches, "one_song_per_match": True,
                             "duplicate_start_ignored": True, "ordering_verified": True})
+        finally:
+            monitor.stop()
+    return results
+
+
+def check_training(core, extension, original_config, app_root, play_calls):
+    results = []
+    for route in ("loading_page", "already_in_training"):
+        config = copy.deepcopy(original_config)
+        # Use a known playable test song for the return-to-lobby assertion;
+        # local development profiles may still point to moved lobby files.
+        config["tracks"]["LOBBY"]["files"] = config["tracks"]["IN_GAME"]["files"][:1]
+        config["crossfade_ms"] = 0
+        config["poll_interval_sec"] = .01
+        events = []
+        finished = threading.Event()
+        started = time.monotonic()
+        step = [0]
+        log_path = Path(app_root)/"diagnostics"/"test-training.txt"
+
+        class TrainingTailer:
+            def poll(self):
+                elapsed = time.monotonic()-started
+                if route == "loading_page":
+                    if step[0] == 0:
+                        step[0] = 1
+                        lines = ["Load State TrainingV2.StateBattleTrainingV2 False",
+                                 "[UI_LOG] PageBattleLoading.prefab IsShow:True",
+                                 "LoadSceneAsync: trainingV2",
+                                 "[UI_LOG] PageBattleLoading.prefab:DisActive",
+                                 "[UI_LOG] PageBattleLoading.prefab:Destory"]
+                        return [("Test", log_path, line) for line in lines]
+                    if step[0] == 1 and elapsed > .04:
+                        step[0] = 2
+                        return [("Test", log_path, "[UI_LOG] PageBattleLoading.prefab:DisActive")]
+                    if step[0] == 2 and elapsed > .12:
+                        step[0] = 3
+                        return [("Test", log_path, "Load State StateLobby False")]
+                if elapsed > .20:
+                    finished.set()
+                return []
+            def reset(self):
+                pass
+
+        class TrainingSource:
+            def __init__(self, cfg, notify):
+                self.game_root = Path(app_root)
+                self.stage = 0
+            def poll(self, now=None):
+                if route == "already_in_training":
+                    if self.stage == 0:
+                        self.stage = 1
+                        return [{"event": "training_started"}]
+                    if self.stage == 1 and time.monotonic()-started > .04:
+                        self.stage = 2
+                        return [{"event": "training_started"}]
+                    if self.stage == 2 and time.monotonic()-started > .12:
+                        self.stage = 3
+                        return [{"event": "training_exited", "state": "StateLobby"}]
+                return []
+            def close(self):
+                pass
+
+        extension.StateSource = TrainingSource
+        monitor = core.LogBgmMonitor(config, on_event=events.append, dry_run=False, base_dir=Path(app_root)/"profile")
+        monitor.tailer = TrainingTailer()
+        before = len(play_calls)
+        monitor.start()
+        try:
+            assert finished.wait(3), "Training playback checks did not finish"
+            calls = play_calls[before:]
+            assert len([c for c in calls if c[0] == "IN_GAME"]) == 1, calls
+            assert not any(c[0] in ("RESULT_WIN", "RESULT_LOSE") for c in calls), calls
+            assert any(c[0] == "LOBBY" for c in calls), calls
+            assert any(e.state == "LOBBY" for e in events)
+            assert any(e.state == "IN_GAME" for e in events)
+            results.append({"route": route, "battle_music_started": True, "no_match_start_needed": True,
+                            "no_restart_on_reset": True, "no_result_music": True, "returns_to_lobby": True})
         finally:
             monitor.stop()
     return results

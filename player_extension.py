@@ -10,6 +10,7 @@ from result_gate import ResultGate
 from state_source import StateSource
 from automatic_flow import MatchModeObserver, install_automatic_flow
 from battle_music import choose_battle_track
+from training_flow import clear_training, set_training_phase
 
 
 def install(core, gui, player_root, app_root, event_filename="events.jsonl"):
@@ -156,7 +157,32 @@ def install(core, gui, player_root, app_root, event_filename="events.jsonl"):
                     next_log = time.monotonic() + monitor.poll_interval
                 try:
                     for event in source.poll(now) if listening else []:
-                        if event["event"] == "battle_attached":
+                        if event["event"] in ("training_loading", "training_started"):
+                            phase = "IN_GAME" if event["event"] == "training_started" else "LOADING"
+                            already_started = getattr(monitor.detector, "_training_started", False)
+                            already_loading = getattr(monitor.detector, "_training_active", False) and monitor.detector.phase == "LOADING"
+                            monitor.detected_mode = match_mode.mode = "training"
+                            if (phase == "IN_GAME" and already_started) or (phase == "LOADING" and already_loading):
+                                continue
+                            set_training_phase(monitor.detector, phase)
+                            gate.new_log_battle()
+                            if phase == "IN_GAME":
+                                monitor.player._current = None
+                            play_state(monitor, phase)
+                            record(event["event"], state=phase)
+                            if monitor.on_event:
+                                monitor.on_event(core.StateEvent(source="Starward", state=phase, line="訓練場已開始" if phase == "IN_GAME" else "正在載入訓練場", path=source.game_root / "GameAssembly.dll"))
+                        elif event["event"] == "training_exited":
+                            clear_training(monitor.detector)
+                            if event.get("state") == "StateLobby":
+                                monitor.detected_mode = None
+                                match_mode.reset()
+                                if monitor.detector.phase != "LOBBY":
+                                    monitor.detector._phase = "LOBBY"
+                                    play_state(monitor, "LOBBY")
+                                    if monitor.on_event:
+                                        monitor.on_event(core.StateEvent(source="Starward", state="LOBBY", line="已離開訓練場", path=source.game_root / "GameAssembly.dll"))
+                        elif event["event"] == "battle_attached":
                             gate.attach(event["battle_id"])
                             record("battle_attached", battle_id=event["battle_id"], self_team=event["self_team"], already_finished=event["already_finished"])
                         elif event["event"] == "direct_outcome":

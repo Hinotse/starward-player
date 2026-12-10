@@ -1,9 +1,10 @@
 """Follow observed game events without a manually selected match mode."""
 
 import re
+from training_flow import install_training_flow, is_training_entry
 
 
-MODE_LABELS = {"rank": "排位對戰", "casual": "休閒對戰", "custom": "自訂對戰"}
+MODE_LABELS = {"rank": "排位對戰", "casual": "休閒對戰", "custom": "自訂對戰", "training": "訓練場"}
 TERMINAL = {"RESULT_WIN", "RESULT_LOSE"}
 TYPE_PATTERN = re.compile(r"\bType:(\w+)")
 ACTIVE_PAGE = re.compile(r"\[UI_LOG\].*\.prefab(?: IsShow:True|:Active)(?:\s|$)")
@@ -38,6 +39,7 @@ def install_automatic_flow(core):
         )
 
     core.LogStateDetector._accept = accept
+    install_training_flow(core)
 
 
 class MatchModeObserver:
@@ -52,6 +54,9 @@ class MatchModeObserver:
 
     def observe(self, line):
         previous = self.mode
+        if is_training_entry(line):
+            self.mode = "training"
+            self.matchmaking_seen = False
         if "Load State StateLobby" in line or "LoadSceneAsync: LobbyMain" in line:
             self.mode = None
             self.matchmaking_seen = False

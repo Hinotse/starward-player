@@ -8,6 +8,7 @@ import time
 
 from runtime_inspector import Reader, K32, W
 from outcome_observer import SUPPORTED_GAME_ASSEMBLY, OutcomeDetector, find_core, snapshot
+from training_flow import TrainingSessionDetector
 
 
 class PROCESSENTRY32W(C.Structure):
@@ -46,6 +47,7 @@ class StateSource:
         self.reader = None
         self.core = None
         self.detector = OutcomeDetector()
+        self.training = TrainingSessionDetector()
         self.next_attach = 0
         self.blocked = set()
         self.game_root = None
@@ -56,6 +58,7 @@ class StateSource:
             self.reader = None
         self.core = None
         self.detector = OutcomeDetector()
+        self.training = TrainingSessionDetector()
 
     def _attach(self, now):
         self.next_attach = now + 2
@@ -80,6 +83,7 @@ class StateSource:
                 self.reader, self.core = reader, core
                 self.game_root = binary.parent
                 self.detector = OutcomeDetector()
+                self.training = TrainingSessionDetector()
                 self.notify("direct_attached", pid=pid, game_root=str(self.game_root))
                 return
             except (OSError, ValueError, KeyError, StopIteration, RuntimeError, struct.error) as error:
@@ -106,7 +110,8 @@ class StateSource:
             return []
         try:
             data = snapshot(self.reader, self.core)
-            return self.detector.update(data)
-        except (OSError, ValueError, struct.error):
+            events = self.training.update(data)
+            return events if data.get("training") else events+self.detector.update(data)
+        except (OSError, ValueError, KeyError, StopIteration, struct.error):
             # Scene objects can be destroyed during a read. Try the next sample.
             return []

@@ -31,7 +31,7 @@ if (-not (Test-Path -LiteralPath $backendPath)) {
     Copy-Item -LiteralPath $mainPath -Destination $backendPath
 }
 
-$supportFiles = @('bootstrap.py','player_extension.py','state_source.py','result_gate.py','runtime_inspector.py','outcome_observer.py','integration_checks.py','modern_ui.py','ui_checks.py','automatic_flow.py','game_lifecycle.py','battle_music.py')
+$supportFiles = @('bootstrap.py','player_extension.py','state_source.py','result_gate.py','runtime_inspector.py','outcome_observer.py','integration_checks.py','modern_ui.py','ui_checks.py','automatic_flow.py','game_lifecycle.py','battle_music.py','training_flow.py')
 foreach ($filename in $supportFiles) {
     $targetPath = Join-Path $destinationFolder $filename
     if (Test-Path -LiteralPath $targetPath) { Copy-Item -LiteralPath $targetPath -Destination (Join-Path $backupFolder $filename) }

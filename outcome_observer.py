@@ -17,6 +17,7 @@ import struct
 import time
 
 from runtime_inspector import GAME_ROOT, Reader
+from training_flow import TRAINING_STATES, TrainingSessionDetector
 
 SUPPORTED_GAME_ASSEMBLY = "e197897d9a6c61366f319b5eb215fa711753d61f4c9e66cb880a4085ddf8b1c7"
 
@@ -123,6 +124,32 @@ def read_parameters(reader, dictionary, dimensions):
 def snapshot(reader, core):
     state = reader.u64(core + 0x78)
     kind = class_name(reader, state)
+    if kind in TRAINING_STATES:
+        klass = reader.u64(state)
+        cache = getattr(reader, "_training_offsets", {})
+        if klass not in cache:
+            parent = klass
+            while parent:
+                name = reader.string(reader.u64(parent+0x10))
+                detail = reader.class_details({"address": parent, "name": name, "namespace": ""})
+                if name == "StateBattleSingleBase":
+                    field = next((f for f in detail["fields"] if f["name"] == "mSceneParameterComponent"), None)
+                    if field is None or field["type_code"] != 0x12 or not 0x10 <= field["offset"] <= 0x400:
+                        raise ValueError("Unexpected training parameter layout")
+                    cache[klass] = field["offset"]
+                    reader._training_offsets = cache
+                    break
+                parent = detail["parent"]
+            else:
+                raise ValueError("Training parameter class is unavailable")
+        component = reader.u64(state+cache[klass])
+        if class_name(reader, component) != "ViewSceneParameterComponent":
+            return {"state": kind, "training": True, "ready": False}
+        values = read_parameters(reader, reader.u64(component+0x30), 1)
+        phase = values.get(2)
+        if reader.u64(core+0x78) != state:
+            raise ValueError("Training state changed during the sample")
+        return {"state": kind, "training": True, "ready": phase in range(1, 10), "battle_state": phase}
     if kind != "StateBattleNet":
         return {"state": kind}
     data = reader.u64(core + 0x28)
@@ -171,6 +198,7 @@ def main():
     log_position = log.stat().st_size if args.compare_log and log.exists() else 0
     start = time.perf_counter()
     detector = OutcomeDetector()
+    training = TrainingSessionDetector()
     previous = None
     output = args.output.open("a", encoding="utf-8", buffering=1)
 
@@ -190,7 +218,10 @@ def main():
                 if signature != previous:
                     emit("state_changed", **data)
                     previous = signature
-                for event in detector.update(data):
+                events = training.update(data)
+                if not data.get("training"):
+                    events += detector.update(data)
+                for event in events:
                     emit(**event)
             except (OSError, ValueError, struct.error) as error:
                 # A scene can be destroyed between two reads. Discard that sample.
