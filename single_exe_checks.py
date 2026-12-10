@@ -40,16 +40,16 @@ def close(executable):
     K32.CloseHandle(handle)
 
 
-def run():
+def run(modes=("direct", "already_open", "relative_batch", "relative_batch_compatibility")):
     root = Path(__file__).resolve().parent
     compiler = Path(os.environ["WINDIR"])/"Microsoft.NET/Framework64/v4.0.30319/csc.exe"
     environment = dict(os.environ, STARWARD_PLAYER_HEADLESS="1", PYINSTALLER_RESET_ENVIRONMENT="1")
     cases = []
-    for mode in ("direct", "already_open", "relative_batch"):
+    for mode in modes:
         game_root = root/"diagnostics/single-exe-checks"/(mode+"-"+uuid.uuid4().hex[:6])/"遊戲 with spaces"
         app = game_root/"StarwardPlayer"
         app.mkdir(parents=True)
-        exe = app/"StarwardPlayer.exe"
+        exe = app/("NEW_SWplayer.exe" if mode == "relative_batch_compatibility" else "StarwardPlayer.exe")
         shutil.copy2(root/"StarwardPlayer.exe", exe)
         config = default_config()
         config["log_sources"][0]["game_root"] = str(game_root)
@@ -67,7 +67,7 @@ def run():
             if mode == "already_open":
                 preexisting = subprocess.Popen([str(exe)], env=environment, creationflags=subprocess.CREATE_NO_WINDOW)
                 wait(lambda: ready(exe) and (app/"profile/obs/status.json").is_file(), "Initial player did not start")
-            if mode == "relative_batch":
+            if mode.startswith("relative_batch"):
                 subprocess.run([str(exe), "--inspect"], env=environment, check=True, timeout=15,
                                creationflags=subprocess.CREATE_NO_WINDOW)
                 command = '"'+str(Path(os.environ["WINDIR"])/"System32/cmd.exe")+'" /d /s /c "".\\StarwardPlayer\\LaunchStarward.bat" "'+str(game)+'" "two words" "繁體中文""'
@@ -78,7 +78,7 @@ def run():
                                             creationflags=subprocess.CREATE_NO_WINDOW)
             wait(lambda: (game_root/"game-started.txt").is_file(), "Steam mode did not start the game")
             wait(lambda: ready(exe) and (app/"profile/obs/status.json").is_file(), "Steam mode did not start the music player")
-            if mode != "relative_batch":
+            if not mode.startswith("relative_batch"):
                 assert launcher.wait(timeout=20) == 0
             wait(lambda: not ready(exe), "The player did not close after the game")
             if preexisting:
@@ -88,7 +88,7 @@ def run():
             observed = [base64.b64decode(line).decode() for line in (game_root/"game-arguments.txt").read_text().splitlines()]
             assert observed == args, observed
             assert len((game_root/"game-started.txt").read_text().splitlines()) == 1
-            assert {path.name for path in app.iterdir() if path.is_file()} == {"StarwardPlayer.exe", "LaunchStarward.bat"}
+            assert {path.name for path in app.iterdir() if path.is_file()} == {exe.name, "LaunchStarward.bat"}
             cases.append({"mode": mode, "game_and_player_started": True, "closed_with_game": True,
                           "single_ui_instance": True, "arguments_preserved": True, "no_external_helpers": True})
         finally:
