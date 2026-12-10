@@ -25,7 +25,7 @@ New-Item -ItemType Directory -Path $releaseFolder -Force | Out-Null
 # this package. GameLauncher.cs is used by the existing installation script.
 $files = @(
     'StarwardPlayer.exe','StarwardPlayer.Diagnostics.exe','StarwardWithBGM.exe','StarwardPlayer.Updater.exe',
-    'Install.ps1','GameLauncher.cs','bootstrap.py','modern_ui.py','player_extension.py','app_paths.py','player_core.py','native_drop.py',
+    'Install.ps1','GameLauncher.cs','LaunchStarward.bat','bootstrap.py','modern_ui.py','player_extension.py','app_paths.py','player_core.py','native_drop.py',
     'automatic_flow.py','battle_music.py','training_flow.py','state_source.py','runtime_inspector.py',
     'outcome_observer.py','result_gate.py','game_lifecycle.py','update_service.py',
     'integration_checks.py','diagnostic_audio.py','ui_checks.py','README.md','NOTICE.txt','USAGE.txt',

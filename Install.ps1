@@ -12,7 +12,7 @@ foreach ($process in (Get-Process -Name NEW_SWplayer,StarwardPlayer,StarwardWith
 }
 $backupFolder = Join-Path $destinationFolder ('Backup-before-standalone-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 New-Item -ItemType Directory -Path $backupFolder | Out-Null
-$files = @('bootstrap.py','app_paths.py','player_core.py','native_drop.py','player_extension.py','state_source.py','result_gate.py','runtime_inspector.py','outcome_observer.py','integration_checks.py','diagnostic_audio.py','modern_ui.py','ui_checks.py','automatic_flow.py','game_lifecycle.py','battle_music.py','training_flow.py','update_service.py','StarwardPlayer.Updater.exe','StarwardPlayer.Diagnostics.exe','StarwardWithBGM.exe','VERSION')
+$files = @('bootstrap.py','app_paths.py','player_core.py','native_drop.py','player_extension.py','state_source.py','result_gate.py','runtime_inspector.py','outcome_observer.py','integration_checks.py','diagnostic_audio.py','modern_ui.py','ui_checks.py','automatic_flow.py','game_lifecycle.py','battle_music.py','training_flow.py','update_service.py','StarwardPlayer.Updater.exe','StarwardPlayer.Diagnostics.exe','StarwardWithBGM.exe','LaunchStarward.bat','VERSION')
 $copies = @(@{ source = 'StarwardPlayer.exe'; destination = $mainName })
 foreach ($name in $files) { $copies += @{ source = $name; destination = $name } }
 $copies += @{ source = 'GameLauncher.cs'; destination = 'StarwardWithBGM.cs' }

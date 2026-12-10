@@ -190,6 +190,12 @@ class UpdateHelperTests(unittest.TestCase):
         self.assertFalse((self.target/"_internal").exists())
         self.assertFalse((self.target/"NEW_SWplayer.exe").exists())
 
+    def test_update_installs_the_relative_steam_batch_launcher(self):
+        batch = b'@echo off\r\nstart "" /b "%~dp0StarwardWithBGM.exe" %*\r\n'
+        archive = self.package(changes={"LaunchStarward.bat": batch})
+        self.assertEqual(0, self.call("--apply", "--plan", self.plan(archive)))
+        self.assertEqual(batch, (self.target/"LaunchStarward.bat").read_bytes())
+
     def test_failed_copy_rolls_back_already_changed_files(self):
         (self.target/"modern_ui.py").mkdir()  # Deliberate destination conflict after the EXE copy.
         archive = self.package()

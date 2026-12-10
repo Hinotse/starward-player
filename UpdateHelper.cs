@@ -168,6 +168,7 @@ internal static class UpdateHelper
         if (name == "StarwardPlayer.exe") return Path.GetFileName(PlayerPath(target));
         if (name == "StarwardWithBGM.exe" || name == "StarwardPlayer.Updater.exe" || name == "StarwardPlayer.Diagnostics.exe") return name;
         if (name == "GameLauncher.cs") return "StarwardWithBGM.cs";
+        if (name == "LaunchStarward.bat") return name;
         if (name == "VERSION") return name;
         if (name.EndsWith(".py", StringComparison.OrdinalIgnoreCase)) return name;
         if (name == "README.md" || name == "INSTALL.txt" || name == "NOTICE.txt" || name == "USAGE.txt" ||

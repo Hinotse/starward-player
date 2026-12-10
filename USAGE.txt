@@ -12,8 +12,16 @@ The training ground uses battle music. Practice knockdowns do not play results.
 Victory/defeat cues use the game's earlier final-knockout outcome when supported.
 
 Software updates are available on the Traditional Chinese "軟體更新" page.
-For Steam startup integration, install the player in a subfolder of the game
-and use "<player-folder>\StarwardWithBGM.exe" %command% in Steam launch options.
+For Steam startup integration, place the complete release in the game's
+StarwardPlayer subfolder and use this Steam launch option:
+
+  ".\StarwardPlayer\LaunchStarward.bat" %command%
+
+If you kept the NEW_SWplayer folder, use:
+
+  ".\NEW_SWplayer\LaunchStarward.bat" %command%
+
+The command window closes promptly; the player still follows the game lifecycle.
 Existing installations retain their NEW_SWplayer.exe filename for compatibility.
 
 See README.md, INSTALL.txt and THIRD_PARTY_NOTICES.txt for details.

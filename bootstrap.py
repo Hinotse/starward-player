@@ -59,7 +59,7 @@ def main():
             # Support copying just the self-contained EXE to a new folder.
             # The updater is our own bundled helper, never a legacy dependency.
             import hashlib
-            for name in ("VERSION", "StarwardPlayer.Updater.exe"):
+            for name in ("VERSION", "StarwardPlayer.Updater.exe", "LaunchStarward.bat"):
                 source, target = Path(sys._MEIPASS)/name, root/name
                 if not target.is_file() or hashlib.sha256(source.read_bytes()).digest() != hashlib.sha256(target.read_bytes()).digest():
                     temporary = target.with_suffix(target.suffix+".tmp")

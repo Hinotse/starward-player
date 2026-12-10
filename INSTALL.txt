@@ -1,4 +1,4 @@
-Starward Player v0.3.1 — Standalone Windows x64
+Starward Player v0.3.2 — Standalone Windows x64
 ===============================================
 
 直接使用
@@ -7,6 +7,20 @@ Starward Player v0.3.1 — Standalone Windows x64
 不需要 NEW-SWplayer、原始 EXE、_internal 或另外安裝 Python。
 在「偏好設定」確認遊戲資料夾，在「播放清單」加入自己的歌曲。
 本軟體不附音樂；設定及播放清單位於程式旁的 profile。
+
+Steam 連動
+----------
+將解壓後的資料夾改名為 StarwardPlayer，放在遊戲的 StarWings 資料夾內，
+與 XZYPlay.exe 放在同一層。在 Steam → 星之翼 → 內容 → 一般 → 啟動選項填入：
+
+  ".\StarwardPlayer\LaunchStarward.bat" %command%
+
+若沿用 NEW_SWplayer 資料夾，則填入：
+
+  ".\NEW_SWplayer\LaunchStarward.bat" %command%
+
+之後從 Steam 啟動遊戲，播放器會自動開啟並在遊戲結束時關閉。
+命令提示字元會在啟動後立即關閉。
 
 升級既有安裝
 ------------
