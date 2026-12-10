@@ -16,7 +16,8 @@ RETIRED_FILES = (
     "StarwardPlayer.INSTALL.txt", "StarwardPlayer.USAGE.txt", "StarwardPlayer.NOTICE.txt",
     "StarwardPlayer.README.md", "StarwardPlayer.THIRD_PARTY_NOTICES.txt",
     "StarwardPlayer.BUNDLED-LICENSES.txt",
-    "StarwardWithBGM.exe", "StarwardPlayer.Updater.exe", "VERSION",
+    # Preserve existing Steam shortcuts which directly name the old launcher.
+    "StarwardPlayer.Updater.exe", "VERSION",
     "README.md", "THIRD_PARTY_NOTICES.txt", "BUNDLED-LICENSES.txt",
     "release-manifest.json", "standalone-install.json",
 )
