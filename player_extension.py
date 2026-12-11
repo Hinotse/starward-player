@@ -68,12 +68,25 @@ def install(core, app_root, event_filename="events.jsonl"):
         match_mode = MatchModeObserver()
         monitor.detected_mode = None
         next_log = 0.0
+        next_music_scan = 0.0
         commands = getattr(monitor, "direct_commands", None)
         listening = getattr(monitor, "direct_listening", True)
+
+        def refresh_music(config):
+            changed = monitor.reload_playlists(config)
+            if changed:
+                record("music_library_changed", counts={key: len(value) for key, value in monitor.playlists.items()})
+                current = monitor.player.current
+                if listening and not monitor.player.paused and (current is None or current.state != monitor.detector.phase) and monitor.detector.phase in monitor.playlists:
+                    play_state(monitor, monitor.detector.phase)
+
         record("monitor_started", direct_results=True)
         try:
             while not monitor.stop_event.is_set():
                 now = time.monotonic()
+                if now >= next_music_scan:
+                    refresh_music(monitor.config)
+                    next_music_scan = now+1
                 if commands:
                     while True:
                         try:
@@ -97,10 +110,10 @@ def install(core, app_root, event_filename="events.jsonl"):
                                 play_state(monitor, state)
                             elif command == "reload":
                                 monitor.config = value
-                                monitor.reload_playlists(value)
+                                refresh_music(value)
                             elif command == "configure":
                                 monitor.config = value
-                                monitor.reload_playlists(value)
+                                refresh_music(value)
                                 monitor.player.set_volume(float(value.get("volume", .1)))
                                 monitor.player.crossfade_ms = int(value.get("crossfade_ms", 600))
                                 monitor.detector.set_player_name(value.get("player_name", ""))

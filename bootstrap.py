@@ -13,7 +13,9 @@ def diagnostic_config(root):
     """Generate our own silent test audio and game-folder fixture."""
     import struct
     import wave
+    import shutil
     import player_core as core
+    from sound_library import FOLDERS, ensure_folders, apply_folder_lists
     folder = root/"diagnostics/fixtures"
     folder.mkdir(parents=True, exist_ok=True)
     files = []
@@ -27,8 +29,14 @@ def diagnostic_config(root):
     config = core.default_config()
     config.update(player_name="Test Player", crossfade_ms=0, check_updates_on_start=False)
     config["log_sources"][0]["game_root"] = str(folder)
+    sound = root/"diagnostics/fixture-library/Sound"
+    ensure_folders(sound)
+    config["_sound_root"] = str(sound)
+    config["sound_library_version"] = 1
     for state, entry in config["tracks"].items():
-        entry["files"] = files if state == "IN_GAME" else [files[0]]
+        for filename in files if state == "IN_GAME" else [files[0]]:
+            shutil.copy2(filename, sound/FOLDERS[state]/Path(filename).name)
+    apply_folder_lists(config, sound)
     return config
 
 
@@ -102,6 +110,15 @@ def main():
             config = core.load_config(root/"profile/new_swplayer_config.json")
         else:
             config = core.load_config(config_path)
+        if not diagnostic:
+            from sound_library import prepare_library
+            migration = prepare_library(root/"Sound", config, config_path)
+            if migration is not None:
+                core.save_config(config, config_path)
+        elif preview:
+            from sound_library import apply_folder_lists
+            config["_sound_root"] = str(root/"Sound")
+            apply_folder_lists(config, root/"Sound")
         if not diagnostic:
             from game_lifecycle import apply_session_game_root
             game_pid = int(sys.argv[sys.argv.index("--game-pid")+1]) if "--game-pid" in sys.argv else None

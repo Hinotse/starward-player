@@ -3,6 +3,8 @@
 import json
 from pathlib import Path
 import time
+import shutil
+from sound_library import FOLDERS
 from steam_setup import steam_launch_option
 
 
@@ -31,9 +33,10 @@ def run(window, app_root):
     try:
         window.root.geometry("980x740")
         assert window.icon_loaded, "The bundled character icon did not load"
+        assert window.native_icons_applied, "Native caption/task-switcher icons were not applied"
         checks.append("Sky Saber icon initializes from bundled assets")
-        assert window.bridge is not None, "Native file drop did not initialize"
-        checks.append("Native file drag and drop initializes")
+        assert all((window.sound_root/name).is_dir() for name in FOLDERS.values())
+        checks.append("Sound category folders exist and no file-import workflow is required")
         window.show("overview")
         assert not hasattr(window, "mode_buttons") and not hasattr(window, "listen_button")
         assert window.config["monitor_mode"] == "auto"
@@ -103,16 +106,15 @@ def run(window, app_root):
         checks.append("Random battle selection control is hidden for other playlists")
         initial = window._files()
         example = window._files("IN_GAME")[0]
-        window.add_paths([example, example])
-        assert len(window._files()) == len(initial)+(0 if example in initial else 1)
+        added = window.sound_root/FOLDERS["MATCHING"]/"added-from-folder.wav"
+        shutil.copy2(example, added)
+        pump_until(lambda: str(added.resolve()) in window._files(), "New audio files appear automatically without import")
+        pump_until(lambda: any(track.path == added.resolve() for track in window.monitor.playlists["MATCHING"]), "Folder changes reach the playback worker")
+        added.unlink()
+        pump_until(lambda: window._files() == initial, "Removed files disappear automatically without deleting other music")
         saved = json.loads(window.config_path.read_text(encoding="utf-8"))
-        assert saved["tracks"]["MATCHING"]["files"] == window._files()
-        checks.append("Adding songs saves once without duplicates")
-        if example not in initial:
-            window.tree.selection_set(str(len(window._files())-1))
-            window.remove_tracks()
-            assert window._files() == initial
-        checks.append("Removing a playlist entry preserves its audio file")
+        assert all("files" not in item for item in saved["tracks"].values())
+        checks.append("Settings retain loop preferences rather than imported path lists")
         assert Path(example).is_file()
         if window.listening:
             window.toggle_listening()

@@ -42,7 +42,7 @@ Steam 提供的遊戲執行路徑可位於任意資料夾；啟動器會記錄�
 | --- | --- |
 | `bootstrap.py`、`app_paths.py` | 獨立啟動與程式資料位置 |
 | `player_core.py` | 自行實作的音訊、設定、播放清單與遊戲紀錄引擎 |
-| `native_drop.py`、`modern_ui.py` | 原生檔案拖曳與深色繁體中文介面 |
+| `sound_library.py`、`modern_ui.py` | Sound 資料夾掃描、歌曲整理與深色繁體中文介面 |
 | `player_extension.py` | 播放執行緒、操作指令與遊戲事件整合 |
 | `automatic_flow.py`、`battle_music.py`、`training_flow.py` | 對戰流程、選曲與訓練場 |
 | `state_source.py`、`outcome_observer.py`、`runtime_inspector.py` | 唯讀遊戲狀態偵測 |
@@ -52,3 +52,7 @@ Steam 提供的遊戲執行路徑可位於任意資料夾；啟動器會記錄�
 
 第三方元件資訊見 `THIRD_PARTY_NOTICES.txt` 與發行包中的 `BUNDLED-LICENSES.txt`。專案早期版本曾作為 NEW-SWplayer 擴充；歷史作者資訊保留於 `NOTICE.txt`。
 
+
+## 音樂資料夾
+
+音樂以 EXE 旁的 `Sound` 資料夾為唯一來源。`rank` 對應 BAN 階段，`battle` 對應對戰及訓練；`matching`、`prepare` 為選用階段。UI 與音訊執行緒定期掃描，只有內容變更才更新清單，不會因此重啟當場歌曲或重設無關的隨機袋。設定只儲存循環與隨機偏好，沒有匯入檔案列表；首次升級會備份舊設定並整理歌曲，外部或共用檔案使用複製。

@@ -19,9 +19,9 @@ using System.Reflection;
 [assembly: AssemblyInformationalVersion("$Version")]
 "@
 [IO.File]::WriteAllText($assemblyInfo, $attributes, (New-Object Text.UTF8Encoding($false)))
-& $compilerPath /nologo /target:winexe /platform:x64 /reference:System.Web.Extensions.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll "/out:$(Join-Path $appFolder 'StarwardPlayer.Updater.exe')" (Join-Path $appFolder 'UpdateHelper.cs') $assemblyInfo
+& $compilerPath /nologo /target:winexe /platform:x64 "/win32icon:$(Join-Path $appFolder 'assets\app-icon.ico')" /reference:System.Web.Extensions.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll "/out:$(Join-Path $appFolder 'StarwardPlayer.Updater.exe')" (Join-Path $appFolder 'UpdateHelper.cs') $assemblyInfo
 if ($LASTEXITCODE -ne 0) { throw 'The update helper could not be built.' }
-& $compilerPath /nologo /target:winexe /platform:x64 /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll "/out:$(Join-Path $appFolder 'StarwardWithBGM.exe')" (Join-Path $appFolder 'GameLauncher.cs') $assemblyInfo
+& $compilerPath /nologo /target:winexe /platform:x64 "/win32icon:$(Join-Path $appFolder 'assets\app-icon.ico')" /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll "/out:$(Join-Path $appFolder 'StarwardWithBGM.exe')" (Join-Path $appFolder 'GameLauncher.cs') $assemblyInfo
 if ($LASTEXITCODE -ne 0) { throw 'The embedded game launcher could not be built.' }
 
 $buildPython = Join-Path $appFolder '.venv\Scripts\python.exe'
@@ -51,6 +51,6 @@ $buildResult = $LASTEXITCODE
 $ErrorActionPreference = $previousErrorPreference
 if ($buildResult -ne 0) { Get-Content -LiteralPath $buildLog -Tail 40; throw 'The standalone application could not be built.' }
 Copy-Item -LiteralPath (Join-Path $buildFolder 'dist\StarwardPlayer.exe') -Destination (Join-Path $appFolder 'StarwardPlayer.exe') -Force
-& $compilerPath /nologo /target:exe /platform:x64 "/out:$(Join-Path $appFolder 'StarwardPlayer.Diagnostics.exe')" (Join-Path $appFolder 'DiagnosticsHost.cs') $assemblyInfo
+& $compilerPath /nologo /target:exe /platform:x64 "/win32icon:$(Join-Path $appFolder 'assets\app-icon.ico')" "/out:$(Join-Path $appFolder 'StarwardPlayer.Diagnostics.exe')" (Join-Path $appFolder 'DiagnosticsHost.cs') $assemblyInfo
 if ($LASTEXITCODE -ne 0) { throw 'The diagnostic launcher could not be built.' }
 Write-Output "Built $(Join-Path $appFolder 'StarwardPlayer.exe')"

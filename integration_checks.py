@@ -115,6 +115,7 @@ def run(core, extension, original_config, app_root):
         training = check_training(core, extension, original_config, app_root, play_calls)
         legacy_logs = check_legacy_logs(core, extension, original_config, app_root, play_calls)
         lobby_resume = check_lobby_resume(core, extension, original_config, app_root, play_calls)
+        folder_changes = check_folder_changes(core, extension, original_config, app_root, play_calls)
         from diagnostic_audio import materialize
         codecs = []
         player = core.AudioPlayer(volume=0, crossfade_ms=0)
@@ -129,7 +130,7 @@ def run(core, extension, original_config, app_root):
     finally:
         extension.StateSource = original_source
         core.AudioPlayer.play = original_play
-    report = {"passed": True, "standalone": True, "cases": outcomes, "battle_order_checks": battle_order, "training_checks": training, "legacy_log_checks": legacy_logs, "lobby_resume_checks": lobby_resume, "codec_checks": ["wav"]+codecs, "audio_driver": "dummy"}
+    report = {"passed": True, "standalone": True, "cases": outcomes, "battle_order_checks": battle_order, "training_checks": training, "legacy_log_checks": legacy_logs, "lobby_resume_checks": lobby_resume, "folder_change_checks": folder_changes, "codec_checks": ["wav"]+codecs, "audio_driver": "dummy"}
     (Path(app_root) / "diagnostics" / "integration-checks.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print("Integration checks passed", json.dumps(report))
 
@@ -283,6 +284,60 @@ def check_lobby_resume(core, extension, original_config, app_root, play_calls):
         finally:
             monitor.stop()
     return results
+
+
+def check_folder_changes(core, extension, original_config, app_root, play_calls):
+    import shutil
+    import queue
+    from sound_library import ensure_folders
+    class EmptySource:
+        def __init__(self, config, notify):
+            pass
+        def poll(self, now=None):
+            return []
+        def close(self):
+            pass
+    class EmptyTailer:
+        def poll(self):
+            return []
+        def reset(self):
+            pass
+    extension.StateSource = EmptySource
+    folder = Path(app_root)/"diagnostics"/("live-music-"+os.urandom(5).hex())/"Sound"
+    ensure_folders(folder)
+    config = copy.deepcopy(original_config)
+    config.update(_sound_root=str(folder), crossfade_ms=0)
+    monitor = core.LogBgmMonitor(config, dry_run=False, base_dir=folder.parent)
+    monitor.tailer = EmptyTailer()
+    monitor.direct_commands = queue.Queue()
+    monitor.detector._phase = "IN_GAME"
+    monitor.player._current = core.Track("LOADING", Path(original_config["tracks"]["LOADING"]["files"][0]), "previous phase", True)
+    before = len(play_calls)
+    monitor.start()
+    try:
+        first = folder/"battle/first.wav"
+        shutil.copy2(original_config["tracks"]["IN_GAME"]["files"][0], first)
+        deadline = time.monotonic()+3
+        while time.monotonic()<deadline and not (monitor.player.current and monitor.player.current.state == "IN_GAME" and monitor.player.playing):
+            time.sleep(.01)
+        assert monitor.player.current.state == "IN_GAME" and monitor.player.playing, "New folder audio did not start for the current phase"
+        shutil.copy2(original_config["tracks"]["IN_GAME"]["files"][1], folder/"battle/second.wav")
+        deadline = time.monotonic()+3
+        while time.monotonic()<deadline and len(monitor.playlists["IN_GAME"]) != 2:
+            time.sleep(.01)
+        assert len(monitor.playlists["IN_GAME"]) == 2
+        assert len([call for call in play_calls[before:] if call[0] == "IN_GAME"]) == 1, "Rescanning restarted the current match's song"
+        monitor.detector._phase = "MATCHING"
+        shutil.copy2(first, folder/"matching/added-by-ui.wav")
+        monitor.direct_commands.put(("reload", copy.deepcopy(config)))
+        deadline = time.monotonic()+2
+        while time.monotonic()<deadline and monitor.player.current.state != "MATCHING":
+            time.sleep(.01)
+        assert monitor.player.current.state == "MATCHING", "A UI rescan consumed the change without starting the current phase"
+        return {"new_folder_audio_starts_current_phase": True, "adding_music_does_not_restart_match": True,
+                "ui_rescan_starts_current_phase": True}
+    finally:
+        monitor.stop()
 
 
 def check_training(core, extension, original_config, app_root, play_calls):

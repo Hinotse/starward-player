@@ -14,6 +14,7 @@ import re
 import threading
 
 from automatic_flow import accepts_transition, ACTIVE_PAGE
+from sound_library import apply_folder_lists
 
 STATES = ("LOBBY", "MATCHING", "PREPARE", "BAN", "LOADING", "IN_GAME", "RESULT_WIN", "RESULT_LOSE")
 direct_status = {"code": "waiting"}
@@ -69,7 +70,10 @@ def save_config(config, path):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(config, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+    saved = {key: value for key, value in config.items() if not key.startswith("_")}
+    if config.get("sound_library_version") == 1:
+        saved["tracks"] = {state: {"loop": bool(value.get("loop", False))} for state, value in config["tracks"].items()}
+    temporary.write_text(json.dumps(saved, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
     temporary.replace(path)
 
 
@@ -110,6 +114,12 @@ class PlaylistManager:
         track = bag.pop()
         self.last[state] = track.path
         return track
+
+    def update(self, playlists):
+        for state in set(self.playlists) | set(playlists):
+            if self.playlists.get(state) != playlists.get(state):
+                self.bags.pop(state, None)
+        self.playlists = playlists
 
 
 class AudioPlayer:
@@ -319,9 +329,17 @@ class LogBgmMonitor:
         self.reload_playlists(config)
 
     def reload_playlists(self, config):
-        self.playlists = {state: [Track(state, Path(name), Path(name).stem, bool(value.get("loop", False)))
+        self.sound_root = Path(config.get("_sound_root", self.base_dir.parent/"Sound"))
+        apply_folder_lists(config, self.sound_root)
+        playlists = {state: [Track(state, Path(name), Path(name).stem, bool(value.get("loop", False)))
                                  for name in value.get("files", [])] for state, value in config["tracks"].items()}
-        self.playlist_manager = PlaylistManager(self.playlists)
+        changed = getattr(self, "playlists", None) != playlists
+        self.playlists = playlists
+        if hasattr(self, "playlist_manager"):
+            self.playlist_manager.update(playlists)
+        else:
+            self.playlist_manager = PlaylistManager(playlists)
+        return changed
 
     def _run(self):
         raise RuntimeError("The Starward event worker has not been initialized")

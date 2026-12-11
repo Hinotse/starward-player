@@ -7,12 +7,13 @@ import copy
 import json
 import os
 import queue
+import time
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from automatic_flow import MODE_LABELS
 from update_service import UpdateService, ERRORS, RELEASES_URL
 from app_paths import app_root
-from native_drop import FileDropBridge
+from sound_library import FOLDERS, apply_folder_lists, ensure_folders
 from steam_setup import executable_path, steam_launch_option
 
 
@@ -40,7 +41,6 @@ STATES = [
     ("RESULT_LOSE", "敗北", "最後一次擊倒後播放一次"),
 ]
 LABELS = {key: label for key, label, _ in STATES}
-AUDIO_TYPES = {".mp3", ".ogg", ".wav"}
 
 
 def time_text(seconds):
@@ -58,10 +58,16 @@ class PlayerWindow:
         self.config.setdefault("battle_shuffle", True)
         self.config.setdefault("check_updates_on_start", True)
         self.config_path = Path(config_path)
+        self.sound_root = Path(config.get("_sound_root", app_root()/"Sound"))
+        apply_folder_lists(self.config, self.sound_root)
+        self.folder_signature = None
+        self.next_library_scan = 0
         self.updates = UpdateService(app_root(), self.config_path.parent)
         self.update_close_pending = False
         self.preview = preview
         self.closed = False
+        self.native_icons = []
+        self.native_icons_applied = False
         self.root = tk.Tk()
         self.root.title("Starward Player｜星之翼配樂")
         self.root.configure(bg=BG)
@@ -73,8 +79,6 @@ class PlayerWindow:
         self.root.option_add("*tearOff", False)
         self.root.protocol("WM_DELETE_WINDOW", self.close)
         self.events = queue.Queue()
-        self.drops = queue.Queue()
-        self.bridge = None
         self.history = deque(maxlen=4)
         self.durations = {}
         self.selected_state = "IN_GAME"
@@ -93,10 +97,10 @@ class PlayerWindow:
         self.monitor.start()
         self._activity("已開啟播放器")
         self.root.after(100, self._poll)
-        self.root.after(350, self._enable_drop)
         self.root.after(100, self._dark_title)
+        self.root.after(120, self._apply_native_icons)
         self.root.bind("<space>", self._space)
-        self.root.bind("<Control-o>", lambda _: self.add_files())
+        self.root.bind("<Control-o>", lambda _: self.open_music_folder())
         if not preview and not dry_run and self.config_path.parent.name == "profile" and config["check_updates_on_start"]:
             self.root.after(2000, self.check_updates)
 
@@ -116,9 +120,9 @@ class PlayerWindow:
         assets = bundle_root()/"assets"
         try:
             self.app_icon = tk.PhotoImage(file=str(assets/"app-icon-64.png"))
-            self.root.iconphoto(True, self.app_icon)
             if os.name == "nt":
                 self.root.iconbitmap(default=str(assets/"app-icon.ico"))
+            self.root.iconphoto(True, self.app_icon)
             self.icon_loaded = True
             return
         except (tk.TclError, OSError):
@@ -143,6 +147,29 @@ class PlayerWindow:
             dwm.DwmSetWindowAttribute(hwnd, 20, c.byref(value), c.sizeof(value))
         except Exception:
             pass
+
+    def _apply_native_icons(self):
+        if self.closed or os.name != "nt":
+            return
+        import ctypes as c
+        from support_paths import bundle_root
+        user = c.WinDLL("user32", use_last_error=True)
+        user.GetAncestor.argtypes = [c.c_void_p, c.c_uint]
+        user.GetAncestor.restype = c.c_void_p
+        user.LoadImageW.argtypes = [c.c_void_p, c.c_wchar_p, c.c_uint, c.c_int, c.c_int, c.c_uint]
+        user.LoadImageW.restype = c.c_void_p
+        user.SendMessageW.argtypes = [c.c_void_p, c.c_uint, c.c_size_t, c.c_ssize_t]
+        user.SendMessageW.restype = c.c_ssize_t
+        hwnd = user.GetAncestor(self.root.winfo_id(), 2)
+        for kind, size in ((0, 16), (1, 32)):
+            icon = user.LoadImageW(None, str(bundle_root()/"assets/app-icon.ico"), 1, size, size, 0x10)
+            if not icon:
+                return
+            user.SendMessageW(hwnd, 0x80, kind, icon)
+            self.native_icons.append(icon)
+            if user.SendMessageW(hwnd, 0x7f, kind, 0) != icon:
+                return
+        self.native_icons_applied = True
 
     def text(self, parent, text="", size=10, color=TEXT, bold=False, **kwargs):
         return tk.Label(parent, text=text, bg=parent.cget("bg"), fg=color, font=(FONT, size, "bold" if bold else "normal"), **kwargs)
@@ -174,7 +201,7 @@ class PlayerWindow:
         self.text(brand, "Player", 13, TEXT, True).pack(anchor="w", pady=(0, 10))
         self.text(brand, "星之翼自訂配樂", 9, MUTED).pack(anchor="w")
         self.nav_buttons = {}
-        for row, (key, label) in enumerate([("overview", "播放總覽"), ("playlists", "播放清單"), ("settings", "偏好設定"), ("steam", "Steam 啟動"), ("updates", "軟體更新")], 1):
+        for row, (key, label) in enumerate([("overview", "播放總覽"), ("playlists", "音樂資料夾"), ("settings", "偏好設定"), ("steam", "Steam 啟動"), ("updates", "軟體更新")], 1):
             button = self.button(sidebar, label, lambda k=key: self.show(k), anchor="w")
             button.grid(row=row, column=0, sticky="ew", padx=12, pady=4)
             self.nav_buttons[key] = button
@@ -261,7 +288,7 @@ class PlayerWindow:
         self.text(cues, "勝敗音樂", 12, TEXT, True).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 12))
         for row, state, color in [(1, "RESULT_WIN", ACCENT), (2, "RESULT_LOSE", RED)]:
             files = self._files(state)
-            title = Path(files[0]).stem if files else "尚未加入曲目"
+            title = Path(files[0]).stem if files else "資料夾中沒有歌曲"
             self.text(cues, LABELS[state], 9, color, True).grid(row=row*2-1, column=0, sticky="w")
             label = self.text(cues, title, 10, TEXT, anchor="w")
             label.grid(row=row*2, column=0, sticky="ew", pady=(3, 9))
@@ -305,9 +332,10 @@ class PlayerWindow:
         self.list_description.grid(row=1, column=0, sticky="w", pady=(5, 14))
         toolbar = tk.Frame(content, bg=PANEL)
         toolbar.grid(row=2, column=0, sticky="ew", pady=(0, 14))
-        self.button(toolbar, "＋ 加入歌曲", self.add_files, primary=True, small=True).pack(side="left", padx=(0, 7))
-        self.button(toolbar, "加入資料夾", self.add_folder, small=True).pack(side="left")
-        self.button(toolbar, "移除", self.remove_tracks, small=True).pack(side="right")
+        self.button(toolbar, "開啟此資料夾", self.open_music_folder, primary=True, small=True).pack(side="left", padx=(0, 7))
+        self.button(toolbar, "開啟 Sound", self.open_sound_root, small=True).pack(side="left")
+        self.rescan_button = self.button(toolbar, "重新掃描", lambda: self.refresh_library(force=True), small=True)
+        self.rescan_button.pack(side="right")
         table = tk.Frame(content, bg=PANEL)
         table.grid(row=3, column=0, sticky="nsew")
         table.rowconfigure(0, weight=1)
@@ -326,15 +354,12 @@ class PlayerWindow:
         self.tree.configure(yscrollcommand=scrollbar.set)
         self.tree.bind("<Double-1>", lambda _: self.preview_selected())
         self.tree.bind("<<TreeviewSelect>>", lambda _: self._selected_detail())
-        self.tree.bind("<Delete>", lambda _: self.remove_tracks())
         detail = tk.Frame(content, bg=PANEL)
         detail.grid(row=4, column=0, sticky="ew", pady=(14, 0))
         detail.columnconfigure(0, weight=1)
         self.list_detail = self.text(detail, "選取曲目以檢視位置，按兩下即可試聽。", 8, MUTED, wraplength=390, justify="left", anchor="w")
         self.list_detail.grid(row=0, column=0, sticky="w")
-        self.button(detail, "↑", lambda: self.move_selected(-1), small=True).grid(row=0, column=1, padx=3)
-        self.button(detail, "↓", lambda: self.move_selected(1), small=True).grid(row=0, column=2, padx=3)
-        self.text(content, "支援 MP3、OGG、WAV，亦可拖曳檔案至視窗加入。", 8, QUIET).grid(row=5, column=0, sticky="w", pady=(14, 0))
+        self.text(content, "將 MP3、OGG、WAV 放入對應資料夾，程式會自動讀取。", 8, QUIET).grid(row=5, column=0, sticky="w", pady=(14, 0))
         self.select_category(self.selected_state)
 
     def _settings(self):
@@ -536,7 +561,7 @@ class PlayerWindow:
         self.update_action = self.button(buttons, "下載更新", self.update_action_click, primary=True, small=True)
         self.update_action.pack(side="left")
         self.button(buttons, "GitHub 發佈頁面 ↗", lambda: os.startfile(RELEASES_URL), small=True).pack(side="right")
-        self.text(page, "更新會保留音樂、播放清單與偏好設定。安裝前會備份原有程式。", 8, QUIET,
+        self.text(page, "更新會保留音樂與偏好設定。安裝前會備份原有程式。", 8, QUIET,
                   anchor="w", wraplength=620, justify="left").grid(row=2, column=0, sticky="ew", pady=(12, 0))
         self._render_updates()
 
@@ -601,7 +626,7 @@ class PlayerWindow:
     def show(self, view):
         self.view = view
         self.pages[view].tkraise()
-        labels = {"overview": ("播放總覽", "讓配樂跟上每一場對戰。"), "playlists": ("播放清單", "為每個遊戲階段安排配樂。"), "settings": ("偏好設定", "調整遊戲連線與播放方式。"), "steam": ("Steam 啟動", "複製目前位置的啟動指令，無須手動輸入路徑。"), "updates": ("軟體更新", "從 GitHub 取得 Starward Player 的最新版本。")}
+        labels = {"overview": ("播放總覽", "讓配樂跟上每一場對戰。"), "playlists": ("音樂資料夾", "依 Sound 資料夾分類讀取，不需要匯入歌曲。"), "settings": ("偏好設定", "調整遊戲連線與播放方式。"), "steam": ("Steam 啟動", "複製目前位置的啟動指令，無須手動輸入路徑。"), "updates": ("軟體更新", "從 GitHub 取得 Starward Player 的最新版本。")}
         if view == "steam":
             self._refresh_steam_option()
         self.heading.configure(text=labels[view][0])
@@ -617,12 +642,12 @@ class PlayerWindow:
         self.list_heading.configure(text=LABELS[state])
         description = next(d for k, _, d in STATES if k == state)
         if state == "IN_GAME":
-            description = "每場對戰隨機選一首" if self.config.get("battle_shuffle", True) else "每場對戰依清單順序選一首"
+            description = "每場對戰隨機選一首" if self.config.get("battle_shuffle", True) else "每場對戰依檔名順序選一首"
             self.shuffle_var.set(self.config.get("battle_shuffle", True))
             self.shuffle_check.grid()
         else:
             self.shuffle_check.grid_remove()
-        self.list_description.configure(text=f"{description} · {len(self._files())} 首曲目")
+        self.list_description.configure(text=f"Sound/{FOLDERS[state]} · {description} · {len(self._files())} 首曲目")
         self.loop_var.set(self.config["tracks"][state].get("loop", False))
         for key, button in self.category_buttons.items():
             button.configure(text=f"{LABELS[key]}   {len(self._files(key))}", bg=ACCENT_BG if key == state else SIDE, fg=ACCENT if key == state else MUTED)
@@ -656,58 +681,27 @@ class PlayerWindow:
     def change_shuffle(self):
         self.config["battle_shuffle"] = self.shuffle_var.get()
         self._playlist_changed()
-        self._activity("對戰配樂已設為隨機選曲" if self.shuffle_var.get() else "對戰配樂已設為清單順序")
+        self._activity("對戰配樂已設為隨機選曲" if self.shuffle_var.get() else "對戰配樂已設為檔名順序")
 
-    def add_files(self):
-        files = filedialog.askopenfilenames(parent=self.root, title="加入歌曲", filetypes=[("音訊檔案", "*.mp3 *.ogg *.wav"), ("所有檔案", "*.*")])
-        self.add_paths(files)
+    def open_music_folder(self):
+        ensure_folders(self.sound_root)
+        os.startfile(str(self.sound_root/FOLDERS[self.selected_state]))
 
-    def add_folder(self):
-        folder = filedialog.askdirectory(parent=self.root, title="選擇音樂資料夾")
-        if folder:
-            self.add_paths([str(p) for p in Path(folder).iterdir() if p.is_file()])
+    def open_sound_root(self):
+        ensure_folders(self.sound_root)
+        os.startfile(str(self.sound_root))
 
-    def add_paths(self, filenames):
-        files = self._files()
-        seen = {str(Path(p).resolve()).casefold() for p in files}
-        added = 0
-        for name in filenames:
-            path = Path(name)
-            candidates = list(path.iterdir()) if path.is_dir() else [path]
-            for candidate in candidates:
-                if not candidate.is_file() or candidate.suffix.lower() not in AUDIO_TYPES:
-                    continue
-                identity = str(candidate.resolve()).casefold()
-                if identity not in seen:
-                    seen.add(identity)
-                    files.append(str(candidate.resolve()))
-                    added += 1
-        if added:
-            self.config["tracks"][self.selected_state]["files"] = files
-            self._playlist_changed()
-            self._activity(f"已加入 {added} 首歌曲至{LABELS[self.selected_state]}")
-
-    def remove_tracks(self):
-        selected = {int(index) for index in self.tree.selection()}
-        if not selected:
+    def refresh_library(self, force=False):
+        apply_folder_lists(self.config, self.sound_root)
+        signature = tuple((state, tuple(self._files(state))) for state, _, _ in STATES)
+        if not force and signature == self.folder_signature:
             return
-        self.config["tracks"][self.selected_state]["files"] = [name for index, name in enumerate(self._files()) if index not in selected]
-        self._playlist_changed()
-        self._activity(f"已從清單移除 {len(selected)} 首歌曲")
-
-    def move_selected(self, direction):
-        selected = self.tree.selection()
-        if not selected:
-            return
-        index = int(selected[0])
-        target = index+direction
-        files = self._files()
-        if 0 <= target < len(files):
-            files[index], files[target] = files[target], files[index]
-            self.config["tracks"][self.selected_state]["files"] = files
-            self._playlist_changed()
-            self.tree.selection_set(str(target))
-            self.tree.see(str(target))
+        self.folder_signature = signature
+        self.command("reload", copy.deepcopy(self.config))
+        self.select_category(self.selected_state)
+        for state in ("RESULT_WIN", "RESULT_LOSE"):
+            files = self._files(state)
+            getattr(self, "cue_"+state).configure(text=Path(files[0]).stem if files else "資料夾中沒有歌曲")
 
     def preview_selected(self):
         selected = self.tree.selection()
@@ -725,7 +719,7 @@ class PlayerWindow:
     def preview_path(self, filename, state):
         path = Path(filename)
         if not path.is_file():
-            messagebox.showwarning("找不到歌曲", "歌曲檔案已移動，請重新加入播放清單。", parent=self.root)
+            messagebox.showwarning("找不到歌曲", "歌曲檔案已移動，請檢查音樂資料夾並重新掃描。", parent=self.root)
             return
         track = self.core.Track(state=state, path=path, title=path.stem, loop=self.config["tracks"][state].get("loop", False))
         self.command("preview", track)
@@ -775,13 +769,6 @@ class PlayerWindow:
         self.settings_note.configure(text="設定已儲存", fg=ACCENT)
         self._activity("已儲存播放設定")
 
-    def _enable_drop(self):
-        if not self.closed:
-            try:
-                self.bridge = FileDropBridge(self.root, self.drops.put)
-            except Exception:
-                pass
-
     def _activity(self, text):
         if self.history and self.history[0].endswith("  "+text):
             return
@@ -797,6 +784,9 @@ class PlayerWindow:
     def _poll(self):
         if self.closed:
             return
+        if time.monotonic() >= self.next_library_scan:
+            self.refresh_library()
+            self.next_library_scan = time.monotonic()+1
         if self.updates.poll():
             self._render_updates()
         while True:
@@ -806,13 +796,6 @@ class PlayerWindow:
                 break
             if event.state in LABELS:
                 self._activity("已切換至"+LABELS[event.state]+"配樂")
-        while True:
-            try:
-                paths = self.drops.get_nowait()
-            except queue.Empty:
-                break
-            self.show("playlists")
-            self.add_paths(paths)
         status = self.core.direct_status.get("code", "waiting")
         if not self.listening:
             status = "paused"
@@ -896,9 +879,10 @@ class PlayerWindow:
         self.config["ui_theme"] = "dark"
         self._save()
         self.monitor.stop()
-        if self.bridge:
-            for name in ("close", "dispose"):
-                if hasattr(self.bridge, name):
-                    getattr(self.bridge, name)()
-                    break
         self.root.destroy()
+        if self.native_icons:
+            import ctypes as c
+            user = c.WinDLL("user32")
+            user.DestroyIcon.argtypes = [c.c_void_p]
+            for icon in self.native_icons:
+                user.DestroyIcon(icon)
