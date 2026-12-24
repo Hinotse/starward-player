@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import argparse
 import ctypes as C
+from dataclasses import dataclass
+from functools import cached_property
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -15,6 +18,36 @@ import struct
 
 GAME_ROOT = Path(r"C:\SteamLibrary\steamapps\common\StarWings")
 K32 = C.WinDLL("kernel32", use_last_error=True)
+
+
+@dataclass(frozen=True)
+class RuntimeLayout:
+    assemblies: int
+    image_masks: int
+    image_table: int
+
+
+# The three IL2CPP metadata tables move independently between native builds.
+# Only use addresses belonging to the exact GameAssembly loaded by Starward.
+RUNTIME_LAYOUTS = {
+    "e197897d9a6c61366f319b5eb215fa711753d61f4c9e66cb880a4085ddf8b1c7":
+        RuntimeLayout(0x8E6F018, 0x84AFEC8, 0x8EAFBA0),
+    # Steam 3.4.0
+    "691e7153b6c5f3047557669ff9f75cca13fdd8bd8ca92d269ae57b31c2aeeb61":
+        RuntimeLayout(0x928E0A8, 0x88BCAB0, 0x92CBD40),
+}
+
+
+class UnsupportedBuild(RuntimeError):
+    pass
+
+
+def runtime_layout(binary):
+    with Path(binary).open("rb") as source:
+        fingerprint = hashlib.file_digest(source, "sha256").hexdigest()
+    if fingerprint not in RUNTIME_LAYOUTS:
+        raise UnsupportedBuild("Game version not supported; using log results")
+    return RUNTIME_LAYOUTS[fingerprint]
 
 
 class W:
@@ -79,6 +112,10 @@ class Reader:
             raise ValueError("Starward's game runtime is not loaded yet")
         self.base = self.modules["gameassembly.dll"]["base"]
 
+    @cached_property
+    def layout(self):
+        return runtime_layout(self.modules["gameassembly.dll"]["path"])
+
     def close(self):
         if self.handle:
             K32.CloseHandle(self.handle)
@@ -108,9 +145,9 @@ class Reader:
 
     def assemblies(self):
         # Derived from il2cpp_domain_get_assemblies -> GetAllAssemblies.
-        vector = self.u64(self.base + 0x8E6F018)
+        vector = self.u64(self.base + self.layout.assemblies)
         begin, end, capacity = struct.unpack("<3Q", self.read(vector, 24))
-        if not begin <= end <= capacity or not 0 < (end - begin) // 8 < 1000:
+        if not begin <= end <= capacity or (end - begin) % 8 or not 0 < (end - begin) // 8 < 1000:
             raise ValueError("Unexpected assembly vector; this game build is unsupported")
         for assembly in struct.unpack("<" + "Q" * ((end - begin) // 8), self.read(begin, end - begin)):
             image = self.u64(assembly)
@@ -118,16 +155,18 @@ class Reader:
 
     def image_runtime(self, image):
         index = self.u32(image + 0x40)
-        if not index & 0xF0000000:
+        if index == 0xFFFFFFFF or not index & 0xF0000000:
             return None
-        mask = self.u32(self.base + 0x84AFEC8 + (index >> 30) * 4)
+        mask = self.u32(self.base + self.layout.image_masks + (index >> 30) * 4)
         image_id = ((~mask & 0xFFFFFFFF) >> 22) & (index >> 22)
-        return self.u64(self.base + 0x8EAFBA0 + image_id * 8)
+        return self.u64(self.base + self.layout.image_table + image_id * 8)
 
     def classes(self, assembly):
         runtime = self.image_runtime(assembly["image"])
         if not runtime:
             return
+        if not 0 < assembly["type_count"] <= 100000:
+            raise ValueError("Unexpected runtime type count")
         cache = self.u64(runtime + 0x308)
         pointers = struct.unpack("<" + "Q" * assembly["type_count"], self.read(cache, assembly["type_count"] * 8))
         for index, address in enumerate(pointers):
@@ -137,7 +176,7 @@ class Reader:
                 except OSError:
                     continue
 
-    def class_details(self, klass):
+    def class_details(self, klass, *, include_methods=True):
         address = klass["address"]
         data = self.read(address, 0x140)
         u64 = lambda offset: struct.unpack_from("<Q", data, offset)[0]
@@ -146,7 +185,7 @@ class Reader:
             raise ValueError("Unexpected class layout")
         result = dict(klass, methods=[], fields=[], static_fields=u64(0xB8), parent=u64(0x58))
         methods = u64(0x98)
-        if methods:
+        if include_methods and methods:
             for pointer in struct.unpack("<" + "Q" * method_count, self.read(methods, method_count * 8)):
                 if not pointer:
                     continue

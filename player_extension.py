@@ -77,8 +77,13 @@ def install(core, app_root, event_filename="events.jsonl"):
             if changed:
                 record("music_library_changed", counts={key: len(value) for key, value in monitor.playlists.items()})
                 current = monitor.player.current
-                if listening and not monitor.player.paused and (current is None or current.state != monitor.detector.phase) and monitor.detector.phase in monitor.playlists:
-                    play_state(monitor, monitor.detector.phase)
+                phase = monitor.detector.phase
+                # The log can still say IN_GAME for several seconds after the
+                # knockout. A folder refresh must not replace the result cue.
+                if gate.played_state and phase in ("IN_GAME", "RESULT_PENDING", "RESULT_WIN", "RESULT_LOSE"):
+                    return
+                if listening and not monitor.player.paused and (current is None or current.state != phase) and phase in monitor.playlists:
+                    play_state(monitor, phase)
 
         record("monitor_started", direct_results=True)
         try:
@@ -167,6 +172,7 @@ def install(core, app_root, event_filename="events.jsonl"):
                                 gate.played(state)
                         elif state in ("RESULT_WIN", "RESULT_LOSE"):
                             record("later_result_suppressed", state=state, battle_id=gate.battle_id)
+                            continue
                         if monitor.on_event:
                             monitor.on_event(core.StateEvent(source=source_name, state=state, line=line, path=path))
                     next_log = time.monotonic() + monitor.poll_interval

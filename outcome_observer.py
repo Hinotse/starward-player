@@ -8,25 +8,44 @@ an optional measurement aid, never an input to outcome detection.
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 from datetime import datetime
-import hashlib
 import json
 from pathlib import Path
 import re
 import struct
 import time
 
-from runtime_inspector import GAME_ROOT, Reader
+from runtime_inspector import Reader, UnsupportedBuild
 from training_flow import TRAINING_STATES, TrainingSessionDetector
 
-SUPPORTED_GAME_ASSEMBLY = "e197897d9a6c61366f319b5eb215fa711753d61f4c9e66cb880a4085ddf8b1c7"
+
+@dataclass(frozen=True)
+class BattleLayout:
+    static_fields: int
+    core_data: int
+    core_state: int
+    battle_data: int
+    self_team: int
+    battle_id: int
+    scene: int
+    server_end: int
+    server_result: int
+    scalars: int
+    pairs: int
 
 
-def validate_build():
-    with (GAME_ROOT / "GameAssembly.dll").open("rb") as binary:
-        actual = hashlib.file_digest(binary, "sha256").hexdigest()
-    if actual != SUPPORTED_GAME_ASSEMBLY:
-        raise RuntimeError("Starward's game code has changed; re-inspect this build before using the observer")
+# IL2CPP field types. Only the two Core references are static.
+BOOL, INT32, INT64, CLASS, GENERIC = 0x02, 0x08, 0x0A, 0x12, 0x15
+FIELD_SCHEMA = {
+    ("", "Core"): {"<Data>k__BackingField": ("core_data", CLASS), "mCurrentState": ("core_state", CLASS)},
+    ("Data", "xData"): {"mBattleData": ("battle_data", CLASS)},
+    ("", "xUiBattleData"): {"mSelfTeamId": ("self_team", INT32), "<BattleId>k__BackingField": ("battle_id", INT64)},
+    ("", "StateBattleNet"): {"mSceneParameter": ("scene", CLASS), "mIsBattleEnd": ("server_end", BOOL),
+                             "mIsBattleResult": ("server_result", BOOL)},
+    ("ViewSceneComponents", "ViewSceneParameterComponent"): {
+        "mFloatParameters": ("scalars", GENERIC), "mFloat2Parameters": ("pairs", GENERIC)},
+}
 
 
 def class_name(reader, obj):
@@ -37,26 +56,38 @@ def class_name(reader, obj):
 
 
 def find_core(reader):
+    """Resolve named fields once per session, after the native build check."""
     game = next(a for a in reader.assemblies() if a["name"] == "Game.dll")
-    schema = {
-        ("", "Core"): {"<Data>k__BackingField": 0x28, "mCurrentState": 0x78},
-        ("Data", "xData"): {"mBattleData": 0x168},
-        ("", "xUiBattleData"): {"mSelfTeamId": 0xD8, "<BattleId>k__BackingField": 0x120},
-        ("", "StateBattleNet"): {"mSceneParameter": 0x118, "mIsBattleEnd": 0x181, "mIsBattleResult": 0x182},
-        ("ViewSceneComponents", "ViewSceneParameterComponent"): {"mFloatParameters": 0x30, "mFloat2Parameters": 0x40},
-    }
-    found = {}
+    offsets = {}
+    remaining = set(FIELD_SCHEMA)
     for klass in reader.classes(game):
         identity = (klass["namespace"], klass["name"])
-        if identity in schema:
-            detail = reader.class_details(klass)
-            offsets = {f["name"]: f["offset"] for f in detail["fields"]}
-            if any(offsets.get(name) != offset for name, offset in schema[identity].items()):
-                raise RuntimeError(f"{identity[1]} field layout has changed; this build needs inspection")
-            found[identity] = detail
-    if found.keys() != schema.keys():
+        if identity not in remaining:
+            continue
+        detail = reader.class_details(klass, include_methods=False)
+        fields = {field["name"]: field for field in detail["fields"]}
+        static = identity == ("", "Core")
+        if not fields or (static and not detail["static_fields"]):
+            raise RuntimeError("Battle fields are not loaded yet")
+        if static:
+            offsets["static_fields"] = detail["static_fields"]
+        used = set()
+        for name, (key, expected) in FIELD_SCHEMA[identity].items():
+            field = fields.get(name)
+            width = {BOOL: 1, INT32: 4}.get(expected, 8)
+            if (field is None or field["type_code"] != expected
+                    or bool(field["attributes"] & 0x10) != static
+                    or not (0 if static else 0x10) <= field["offset"] <= 0x400
+                    or field["offset"] % width or field["offset"] in used):
+                raise UnsupportedBuild(f"Unexpected {identity[1]}.{name} layout; using log results")
+            offsets[key] = field["offset"]
+            used.add(field["offset"])
+        remaining.remove(identity)
+        if not remaining:
+            break
+    if remaining:
         raise RuntimeError("Required battle types are not loaded")
-    return found[("", "Core")]["static_fields"]
+    return BattleLayout(**offsets)
 
 
 class OutcomeDetector:
@@ -121,8 +152,9 @@ def read_parameters(reader, dictionary, dimensions):
     return result
 
 
-def snapshot(reader, core):
-    state = reader.u64(core + 0x78)
+def snapshot(reader, layout):
+    core = layout.static_fields
+    state = reader.u64(core + layout.core_state)
     kind = class_name(reader, state)
     if kind in TRAINING_STATES:
         klass = reader.u64(state)
@@ -131,7 +163,7 @@ def snapshot(reader, core):
             parent = klass
             while parent:
                 name = reader.string(reader.u64(parent+0x10))
-                detail = reader.class_details({"address": parent, "name": name, "namespace": ""})
+                detail = reader.class_details({"address": parent, "name": name, "namespace": ""}, include_methods=False)
                 if name == "StateBattleSingleBase":
                     field = next((f for f in detail["fields"] if f["name"] == "mSceneParameterComponent"), None)
                     if field is None or field["type_code"] != 0x12 or not 0x10 <= field["offset"] <= 0x400:
@@ -145,37 +177,37 @@ def snapshot(reader, core):
         component = reader.u64(state+cache[klass])
         if class_name(reader, component) != "ViewSceneParameterComponent":
             return {"state": kind, "training": True, "ready": False}
-        values = read_parameters(reader, reader.u64(component+0x30), 1)
+        values = read_parameters(reader, reader.u64(component+layout.scalars), 1)
         phase = values.get(2)
-        if reader.u64(core+0x78) != state:
+        if reader.u64(core+layout.core_state) != state:
             raise ValueError("Training state changed during the sample")
         return {"state": kind, "training": True, "ready": phase in range(1, 10), "battle_state": phase}
     if kind != "StateBattleNet":
         return {"state": kind}
-    data = reader.u64(core + 0x28)
+    data = reader.u64(core + layout.core_data)
     if class_name(reader, data) != "xData":
         raise ValueError("Unexpected root data type")
-    battle = reader.u64(data + 0x168)
+    battle = reader.u64(data + layout.battle_data)
     if class_name(reader, battle) != "xUiBattleData":
         raise ValueError("Unexpected battle data type")
-    component = reader.u64(state + 0x118)
+    component = reader.u64(state + layout.scene)
     if class_name(reader, component) != "ViewSceneParameterComponent":
         return {"state": kind, "ready": False}
-    scalar = read_parameters(reader, reader.u64(component + 0x30), 1)
-    pairs = read_parameters(reader, reader.u64(component + 0x40), 2)
+    scalar = read_parameters(reader, reader.u64(component + layout.scalars), 1)
+    pairs = read_parameters(reader, reader.u64(component + layout.pairs), 2)
     result = {
         "state": kind,
         "ready": True,
-        "battle_id": reader.u64(battle + 0x120),
+        "battle_id": reader.u64(battle + layout.battle_id),
         "component": component,
-        "self_team": reader.u32(battle + 0xD8),
+        "self_team": reader.u32(battle + layout.self_team),
         "battle_state": scalar.get(2),
         "team_life": pairs.get(1),
         "team_result": pairs.get(2),
-        "server_end": bool(reader.read(state + 0x181, 1)[0]),
-        "server_result": bool(reader.read(state + 0x182, 1)[0]),
+        "server_end": bool(reader.read(state + layout.server_end, 1)[0]),
+        "server_result": bool(reader.read(state + layout.server_result, 1)[0]),
     }
-    if reader.u64(core + 0x78) != state or reader.u64(state + 0x118) != component:
+    if reader.u64(core + layout.core_state) != state or reader.u64(state + layout.scene) != component:
         raise ValueError("Scene changed during the sample")
     return result
 
@@ -190,11 +222,11 @@ def main():
     args = parser.parse_args()
     if args.seconds <= 0 or not 0.005 <= args.interval <= 1:
         parser.error("Use a positive duration and an interval between 0.005 and 1 second")
-    validate_build()
     args.output.parent.mkdir(parents=True, exist_ok=True)
     reader = Reader(args.pid)
     core = find_core(reader)
-    log = GAME_ROOT / "XZYPlay_Data" / "Logs" / f"Log_{datetime.now():%Y_%m_%d}.txt"
+    root = Path(reader.modules["gameassembly.dll"]["path"]).parent
+    log = root / "XZYPlay_Data" / "Logs" / f"Log_{datetime.now():%Y_%m_%d}.txt"
     log_position = log.stat().st_size if args.compare_log and log.exists() else 0
     start = time.perf_counter()
     detector = OutcomeDetector()

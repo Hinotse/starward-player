@@ -4,8 +4,11 @@ import copy
 import json
 import os
 from pathlib import Path
+import queue
 import threading
 import time
+
+from outcome_observer import OutcomeDetector
 
 
 def run(core, extension, original_config, app_root):
@@ -29,16 +32,16 @@ def run(core, extension, original_config, app_root):
         for mode, outcome, with_direct, prefix in scenarios:
             config = copy.deepcopy(original_config)
             config["poll_interval_sec"] = 0.02
-            config["crossfade_ms"] = 0
+            config["crossfade_ms"] = 600 if with_direct else 0
             # Deliberately retain an old saved setting; automatic flows must
             # still accept ranked BAN and direct custom-room transitions.
             config["monitor_mode"] = "casual"
             received = []
             monitor = core.LogBgmMonitor(config, on_event=received.append, dry_run=False, base_dir=Path(app_root) / "profile")
-            original_stop = monitor.stop_event
-            begin = time.monotonic()
+            monitor.direct_commands = queue.Queue()
             finished = threading.Event()
             stage = [0]
+            early = []
             local_name = config["player_name"]
             state = "RESULT_WIN" if outcome == "victory" else "RESULT_LOSE"
             word = "Win" if outcome == "victory" else "Lose"
@@ -49,16 +52,16 @@ def run(core, extension, original_config, app_root):
                 current_path = log_path
 
                 def poll(self):
-                    elapsed = time.monotonic()-begin
                     if stage[0] == 0:
                         stage[0] = 1
                         return [("Test", log_path, line) for line in prefix + ["[UI_LOG] PageBattleLoading.prefab IsShow:True", "LoadSceneAsync: trainingV2", "ON GAME START"]]
-                    if stage[0] == 1 and elapsed > 0.12:
+                    if stage[0] == 1 and (not with_direct or early):
+                        # Read the mixer before delivering any late result.
                         stage[0] = 2
                         return [("Test", log_path, "ON BATTLE END PUSH"),
                                 ("Test", log_path, "ON BATTLE RESULT PUSH"),
                                 ("Test", log_path, "upload sdk battle player " + local_name + " SubChannelId:364 ChannelAccName: ChannelAccId:0 Result:" + word)]
-                    if stage[0] == 2 and elapsed > 0.22:
+                    if stage[0] == 2:
                         stage[0] = 3
                         finished.set()
                     return []
@@ -69,22 +72,32 @@ def run(core, extension, original_config, app_root):
             class FakeSource:
                 def __init__(self, cfg, notify):
                     self.step = 0
+                    self.detector = OutcomeDetector()
                     self.game_root = Path(app_root)
                     self.closed = False
 
                 def poll(self, now=None):
                     if not with_direct:
                         return []
-                    if self.step == 0:
-                        self.step = 1
-                        return [{"event": "battle_attached", "battle_id": 101, "self_team": 1, "already_finished": False}]
-                    if self.step == 1 and time.monotonic()-begin > 0.04:
-                        self.step = 2
-                        return [{"event": "direct_outcome", "battle_id": 101, "self_team": 1, "outcome": outcome,
-                                 "team_result": (1, 0) if outcome == "victory" else (0, 1),
-                                 "team_life": (3000, 0) if outcome == "victory" else (0, 3000),
-                                 "server_end": False, "server_result": False}]
-                    return []
+                    self.step += 1
+                    # Replay the team-2 transitions observed on Steam 3.4.0.
+                    result = (0, 1) if outcome == "victory" else (1, 0)
+                    points = (0, 3500) if outcome == "victory" else (1000, 0)
+                    if self.step == 4:
+                        # A rescan between the knockout and SDK result must not
+                        # replace the instant cue with another battle song.
+                        changed = copy.deepcopy(config)
+                        changed["tracks"]["LOBBY"]["loop"] = not changed["tracks"]["LOBBY"]["loop"]
+                        monitor.submit_command("reload", changed)
+                    if self.step == 5:
+                        current = monitor.player.current
+                        early.append(current.state if current and monitor.player.playing else None)
+                    return self.detector.update(dict(
+                        ready=True, battle_id=101, component=200, self_team=2,
+                        team_result=result if self.step >= 2 else None,
+                        team_life=points if self.step >= 2 else (1000, 3500),
+                        battle_state=8 if self.step >= 2 else 7,
+                        server_end=stage[0] >= 2, server_result=stage[0] >= 2))
 
                 def close(self):
                     self.closed = True
@@ -98,11 +111,12 @@ def run(core, extension, original_config, app_root):
                 calls = play_calls[start_index:]
                 result_calls = [call for call in calls if call[0] in ("RESULT_WIN", "RESULT_LOSE")]
                 assert len(result_calls) == 1, (outcome, with_direct, result_calls)
+                assert early == ([state] if with_direct else []), "Result music did not start before the log"
                 assert result_calls[0][0] == state
                 assert result_calls[0][2], "SDL mixer did not start result playback"
                 assert result_calls[0][3] == 0
                 assert len({call[1] for call in calls}) == 1, "Audio playback used multiple worker threads"
-                assert any(event.state == state for event in received), "Result did not reach the normal player UI event path"
+                assert sum(event.state == state for event in received) == 1, "Expected one result in the UI"
                 assert monitor.detected_mode == mode, (mode, monitor.detected_mode)
                 phases = [event.state for event in received]
                 assert "LOADING" in phases and "IN_GAME" in phases
@@ -110,7 +124,9 @@ def run(core, extension, original_config, app_root):
             finally:
                 monitor.stop()
             assert monitor.thread is None
-            outcomes.append({"mode": mode, "outcome": outcome, "direct_detection": with_direct, "result_play_count": len(result_calls), "mixer_started": True, "serialized_playback": True})
+            outcomes.append({"mode": mode, "outcome": outcome, "direct_detection": with_direct,
+                             "played_before_log": bool(early), "result_play_count": len(result_calls),
+                             "mixer_started": True, "serialized_playback": True})
         battle_order = check_battle_order(core, extension, original_config, app_root, play_calls)
         training = check_training(core, extension, original_config, app_root, play_calls)
         legacy_logs = check_legacy_logs(core, extension, original_config, app_root, play_calls)
@@ -288,7 +304,6 @@ def check_lobby_resume(core, extension, original_config, app_root, play_calls):
 
 def check_folder_changes(core, extension, original_config, app_root, play_calls):
     import shutil
-    import queue
     from sound_library import ensure_folders
     class EmptySource:
         def __init__(self, config, notify):

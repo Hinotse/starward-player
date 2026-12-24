@@ -1,13 +1,12 @@
 """Automatic attachment to the configured Starward process; read-only access."""
 
 import ctypes as C
-import hashlib
 from pathlib import Path
 import struct
 import time
 
-from runtime_inspector import Reader, K32, W
-from outcome_observer import SUPPORTED_GAME_ASSEMBLY, OutcomeDetector, find_core, snapshot
+from runtime_inspector import Reader, K32, W, UnsupportedBuild
+from outcome_observer import OutcomeDetector, find_core, snapshot
 from training_flow import TrainingSessionDetector
 from automatic_flow import LobbySessionDetector
 
@@ -75,13 +74,6 @@ class StateSource:
                 if binary.parent.resolve() not in self.roots:
                     reader.close()
                     continue
-                with binary.open("rb") as source:
-                    fingerprint = hashlib.file_digest(source, "sha256").hexdigest()
-                if fingerprint != SUPPORTED_GAME_ASSEMBLY:
-                    self.blocked.add(pid)
-                    self.notify("direct_unavailable", reason="Game version not supported; using log results")
-                    reader.close()
-                    continue
                 core = find_core(reader)
                 self.reader, self.core = reader, core
                 self.game_root = binary.parent
@@ -92,9 +84,9 @@ class StateSource:
             except (OSError, ValueError, KeyError, StopIteration, RuntimeError, struct.error) as error:
                 if reader:
                     reader.close()
-                if "field layout has changed" in str(error):
+                if isinstance(error, UnsupportedBuild):
                     self.blocked.add(pid)
-                    self.notify("direct_unavailable", reason="Game layout changed; using log results")
+                    self.notify("direct_unavailable", reason=str(error))
                 else:
                     self.notify("direct_waiting", reason=str(error))
 
