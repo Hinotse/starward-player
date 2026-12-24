@@ -209,6 +209,11 @@ class LogStateDetector:
     def phase(self):
         return self._phase
 
+    def result_started(self):
+        # A player opened mid-match may not have seen ON GAME START. Treat
+        # matchmaking teardown as part of the result until the real lobby.
+        self._phase = "RESULT_PENDING"
+
     def _accept(self, state, text):
         return accepts_transition(self._phase, state, text, self._battle_end_seen, self._result_signal_seen)
 

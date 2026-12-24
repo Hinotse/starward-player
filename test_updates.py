@@ -93,6 +93,26 @@ class UpdateServiceTests(unittest.TestCase):
         self.assertTrue(self.service.poll())
         self.assertEqual("installing", self.service.state)
 
+    def test_existing_update_keeps_its_status_and_does_not_start_another_job(self):
+        self.service.installed = True
+        self.service.profile.mkdir()
+        status = self.service.profile/"update-status.json"
+        waiting = '{"status":"waiting","version":"0.3.0"}'
+        status.write_text(waiting)
+        self.service._call = Mock(return_value={"game_running": True, "update_running": True})
+        self.service.release = {"version": "0.3.0"}
+        self.service.prepared = {"version": "0.3.0"}
+        for state, action in (("available", self.service.download), ("ready", self.service.install)):
+            with self.subTest(state=state):
+                self.service.state = state
+                self.assertTrue(action())
+                self.finish()
+                self.assertEqual("scheduled", self.service.state)
+                self.assertIsNone(self.service.apply_process)
+                self.assertEqual(waiting, status.read_text())
+                self.service._call.assert_called_once_with("--status", "--target", self.root)
+                self.service._call.reset_mock()
+
 
 @unittest.skipUnless(os.name == "nt" and HELPER.is_file(), "Build.ps1 is needed for Windows updater checks")
 class UpdateHelperTests(unittest.TestCase):
@@ -260,9 +280,14 @@ class UpdateHelperTests(unittest.TestCase):
             self.assertIsNone(apply.poll())
             self.assertEqual(b"old-player", (self.target/"NEW_SWplayer.exe").read_bytes())
             self.assertEqual("waiting", json.loads((self.target/"profile/update-status.json").read_text())["status"])
+            status = self.job/"status.json"
+            self.assertEqual(0, self.call("--status", "--target", self.target, "--output", status))
+            self.assertTrue(json.loads(status.read_text())["update_running"])
             game.wait(timeout=5)
             self.assertEqual(0, apply.wait(timeout=8))
             self.assertEqual(b"new-player", (self.target/"NEW_SWplayer.exe").read_bytes())
+            self.assertEqual(0, self.call("--status", "--target", self.target, "--output", status))
+            self.assertFalse(json.loads(status.read_text())["update_running"])
         finally:
             for process in (game, apply):
                 if process.poll() is None:

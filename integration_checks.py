@@ -28,6 +28,7 @@ def run(core, extension, original_config, app_root):
             ("casual", "victory", True, ["UpdateMatchDataInGamePush State:Matching Type:Normal_2v2", "State:Confirmed"]),
             ("rank", "defeat", True, ["UpdateMatchDataInGamePush State:Matching Type:Rank_2v2", "State:Confirmed", "[UI_LOG] PageBattleBanPick2V2.prefab IsShow:True"]),
             ("custom", "victory", False, ["[UI_LOG] PageCustomRoom.prefab IsShow:True", "[UI_LOG] PageBattleBanPick1V1.prefab IsShow:True"]),
+            (None, "defeat", True, []),  # The player was opened during the match.
         ]
         for mode, outcome, with_direct, prefix in scenarios:
             config = copy.deepcopy(original_config)
@@ -54,11 +55,14 @@ def run(core, extension, original_config, app_root):
                 def poll(self):
                     if stage[0] == 0:
                         stage[0] = 1
+                        if mode is None:
+                            return []
                         return [("Test", log_path, line) for line in prefix + ["[UI_LOG] PageBattleLoading.prefab IsShow:True", "LoadSceneAsync: trainingV2", "ON GAME START"]]
                     if stage[0] == 1 and (not with_direct or early):
                         # Read the mixer before delivering any late result.
                         stage[0] = 2
-                        return [("Test", log_path, "ON BATTLE END PUSH"),
+                        return [("Test", log_path, "UpdateMatchDataInGamePush State:None Type:None Timestamp:0"),
+                                ("Test", log_path, "ON BATTLE END PUSH"),
                                 ("Test", log_path, "ON BATTLE RESULT PUSH"),
                                 ("Test", log_path, "upload sdk battle player " + local_name + " SubChannelId:364 ChannelAccName: ChannelAccId:0 Result:" + word)]
                     if stage[0] == 2:
@@ -119,7 +123,11 @@ def run(core, extension, original_config, app_root):
                 assert sum(event.state == state for event in received) == 1, "Expected one result in the UI"
                 assert monitor.detected_mode == mode, (mode, monitor.detected_mode)
                 phases = [event.state for event in received]
-                assert "LOADING" in phases and "IN_GAME" in phases
+                if mode is None:
+                    assert phases == [state], ("Match reset interrupted the result", phases)
+                else:
+                    assert "LOADING" in phases and "IN_GAME" in phases
+                assert monitor.player.current.state == state, "Result music stopped before the real lobby"
                 assert ("BAN" in phases) == (mode in ("rank", "custom")), phases
             finally:
                 monitor.stop()

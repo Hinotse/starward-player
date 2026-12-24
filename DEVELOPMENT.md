@@ -20,7 +20,7 @@
 
 `--inspect` 將執行檔、版本與 bundled runtime 資訊寫入 `diagnostics/runtime.json`。測試使用獨立設定及靜音輸出。
 
-發佈時更新 `VERSION`、提交來源，再執行 `.\Package.ps1`，將產物上傳至對應的 `vX.Y.Z` 正式 GitHub Release，並設為最新正式版：
+發佈時更新 `VERSION`、提交來源，再執行 `.\Package.ps1`，將產物上傳至對應的 `vX.Y.Z` 正式 GitHub Release，並設為最新正式版。若上一版仍在等待安裝或驗證，可用 `-OutputDirectory .artifacts\releases\vX.Y.Z` 避免覆蓋同名檔案。
 
 - `StarwardPlayer.exe`：使用者下載的單檔程式，內含 Python runtime、音訊引擎、更新元件、Steam 啟動器及授權文字。來源、測試、診斷程式及安裝腳本留在 Git 儲存庫。
 - `StarwardPlayer-vX.Y.Z-win-x64.zip`：僅供自動更新使用的相容包，保留舊更新元件要求的輔助程式、版本資訊及 3 個 Python 檔案。新程式只安裝主 EXE，不依賴這些外部檔案。

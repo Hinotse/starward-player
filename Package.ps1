@@ -1,4 +1,4 @@
-param([string]$Version = '')
+param([string]$Version = '', [string]$OutputDirectory = '')
 
 $ErrorActionPreference = 'Stop'
 $appFolder = $PSScriptRoot
@@ -15,7 +15,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not identify the source commit.' }
 
 $packageName = "StarwardPlayer-v$Version-win-x64"
 $artifactFolder = Join-Path $appFolder '.artifacts'
-$releaseFolder = Join-Path $artifactFolder 'releases'
+$releaseFolder = if ($OutputDirectory) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory) } else { Join-Path $artifactFolder 'releases' }
 New-Item -ItemType Directory -Path $releaseFolder -Force | Out-Null
 $executable = Join-Path $appFolder 'StarwardPlayer.exe'
 if ((Get-Item -LiteralPath $executable).Length -gt 16777216) { throw 'The executable exceeds the older updater compatibility limit.' }

@@ -225,6 +225,7 @@ def install(core, app_root, event_filename="events.jsonl"):
                             record("direct_outcome", **{k: v for k, v in event.items() if k != "event"})
                             if gate.allows_result(state) and play_state(monitor, state, instant=True):
                                 gate.played(state)
+                                monitor.detector.result_started()
                                 if monitor.on_event:
                                     monitor.on_event(core.StateEvent(source="Starward", state=state, line="Instant result: " + event["outcome"], path=source.game_root / "GameAssembly.dll"))
                 except Exception as error:

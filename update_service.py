@@ -138,6 +138,8 @@ class UpdateService:
             return False
 
         def operation():
+            if self._call("--status", "--target", self.root).get("update_running"):
+                return "scheduled", None
             folder = self.profile/"updates"
             folder.mkdir(parents=True, exist_ok=True)
             metadata = folder/("release-"+job_id()+".json")
@@ -153,7 +155,10 @@ class UpdateService:
             return False
 
         def operation():
-            running = bool(self._call("--status", "--target", self.root)["game_running"])
+            status = self._call("--status", "--target", self.root)
+            if status.get("update_running"):
+                return "scheduled", None
+            running = bool(status["game_running"])
             plan = dict(self.prepared, restart=not running)
             job = Path(plan["job"]).resolve()
             job.relative_to((self.root/"profile"/"updates").resolve())

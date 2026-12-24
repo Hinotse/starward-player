@@ -49,6 +49,16 @@ class IndependentEngineTests(unittest.TestCase):
         detector.feed("ON BATTLE RESULT PUSH")
         self.assertEqual("RESULT_LOSE", detector.feed("upload sdk battle player 測試 玩家 SubChannelId:1 Result:Lose"))
 
+    def test_mid_match_attach_ignores_matchmaking_reset_until_real_lobby(self):
+        detector = LogStateDetector("Local")
+        detector.result_started()
+        self.assertIsNone(detector.feed("UpdateMatchDataInGamePush State:None Type:None Timestamp:0"))
+        self.assertIsNone(detector.feed("ON GAME START"))
+        self.assertIsNone(detector.feed("ON BATTLE END PUSH"))
+        self.assertIsNone(detector.feed("ON BATTLE RESULT PUSH"))
+        self.assertEqual("RESULT_WIN", detector.feed("upload sdk battle player Local SubChannelId:1 Result:Win"))
+        self.assertEqual("LOBBY", detector.feed("Load State StateLobby False"))
+
     def test_page_teardown_does_not_start_another_song(self):
         detector = LogStateDetector()
         self.assertIsNone(detector.feed("[UI_LOG] PageBattleLoading.prefab:DisActive"))

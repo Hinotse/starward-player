@@ -305,6 +305,19 @@ internal static class UpdateHelper
         return false;
     }
 
+    private static string UpdateMutexName(string target)
+    {
+        return @"Local\StarwardPlayer.Update."+Digest(Utf8.GetBytes(target.ToLowerInvariant())).Substring(0,24);
+    }
+
+    private static bool UpdateRunning(string target)
+    {
+        Mutex gate;
+        if (!Mutex.TryOpenExisting(UpdateMutexName(target), out gate)) return false;
+        gate.Dispose();
+        return true;
+    }
+
     private static void Apply(string planPath, int parentPid)
     {
         var plan = ReadJson(planPath); string target = Target(Text(plan, "target"));
@@ -424,15 +437,15 @@ internal static class UpdateHelper
             else if (options.ContainsKey("--status"))
             {
                 string target = Target(options["--target"]);
-                WriteJson(output, new { status = "ok", game_running = GameRunning(target), installed_version = InstalledVersion(target) });
+                WriteJson(output, new { status = "ok", game_running = GameRunning(target),
+                    update_running = UpdateRunning(target), installed_version = InstalledVersion(target) });
             }
             else if (options.ContainsKey("--download")) WriteJson(output, Prepare(options["--release"],options["--target"]));
             else if (options.ContainsKey("--apply"))
             {
                 string target = Target(Text(ReadJson(options["--plan"]), "target"));
-                string identity = Digest(Utf8.GetBytes(target.ToLowerInvariant())).Substring(0,24);
                 bool created;
-                using (var gate = new Mutex(true, @"Local\StarwardPlayer.Update."+identity, out created))
+                using (var gate = new Mutex(true, UpdateMutexName(target), out created))
                 {
                     if (!created) throw new UpdateFailure("update_in_progress", "An update is already waiting or installing.");
                     try { Apply(options["--plan"], options.ContainsKey("--parent-pid") ? Int32.Parse(options["--parent-pid"]) : 0); }
