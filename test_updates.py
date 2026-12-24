@@ -9,7 +9,7 @@ import stat
 import tempfile
 import time
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 import zipfile
 
 from update_service import UpdateService, REPOSITORY, version_tuple
@@ -112,6 +112,29 @@ class UpdateServiceTests(unittest.TestCase):
                 self.assertEqual(waiting, status.read_text())
                 self.service._call.assert_called_once_with("--status", "--target", self.root)
                 self.service._call.reset_mock()
+
+    def test_live_install_restarts_only_after_the_helper_swaps_the_player(self):
+        job = self.root/"profile/updates/test-job"
+        job.mkdir(parents=True)
+        self.service.helper.touch()
+        self.service.state = "ready"
+        self.service.installed = True
+        self.service.prepared = {"job": str(job), "version": "0.3.0"}
+        self.service._call = Mock(return_value={"game_running": True, "update_running": False})
+        resume = {"battle_id": 123, "track": "battle/song.ogg"}
+        with patch("update_service.subprocess.Popen") as launch:
+            launch.return_value.poll.return_value = None
+            self.assertTrue(self.service.install(345, resume))
+            self.finish()
+        plan = json.loads((job/"install-plan.json").read_text(encoding="utf-8"))
+        self.assertTrue(plan["restart"])
+        self.assertEqual(345, plan["game_pid"])
+        self.assertEqual(resume, plan["resume_battle"])
+        self.assertEqual(["--parent-pid", str(os.getpid())], launch.call_args.args[0][-2:])
+        self.assertEqual("scheduled", self.service.state)
+        self.service._read_result = Mock(return_value={"status":"error","code":"checksum_mismatch"})
+        self.assertTrue(self.service.poll())
+        self.assertEqual(("error", "checksum_mismatch"), (self.service.state, self.service.error))
 
 
 @unittest.skipUnless(os.name == "nt" and HELPER.is_file(), "Build.ps1 is needed for Windows updater checks")
@@ -265,34 +288,71 @@ class UpdateHelperTests(unittest.TestCase):
         self.assertEqual("already_current", result["code"])
         self.assertEqual(b"old-player", (self.target/"NEW_SWplayer.exe").read_bytes())
 
-    def test_running_game_defers_installation(self):
-        source = self.folder/"FakeGame.cs"
-        source.write_text("class FakeGame { static void Main() { System.Threading.Thread.Sleep(1800); } }")
+    def test_running_game_and_steam_wrapper_survive_installation(self):
+        # The player UI and its Steam wrapper run from the same mapped EXE.
+        # Use a separate copy for the game, and let only the UI exit.
+        source = self.folder/"Fixture.cs"
+        source.write_text("""
+using System;
+using System.IO;
+using System.Threading;
+class Fixture {
+    static void Main(string[] args) {
+        while (!File.Exists(args[0])) Thread.Sleep(20);
+    }
+}
+""")
         compiler = Path(os.environ["WINDIR"])/"Microsoft.NET/Framework64/v4.0.30319/csc.exe"
         game_exe = self.folder/"XZYPlay.exe"
-        subprocess.run([str(compiler), "/nologo", "/target:winexe", "/out:"+str(game_exe), str(source)], check=True,
-                       creationflags=subprocess.CREATE_NO_WINDOW, capture_output=True)
+        subprocess.run([str(compiler), "/nologo", "/target:winexe", "/out:"+str(game_exe), str(source)],
+                       check=True, creationflags=subprocess.CREATE_NO_WINDOW, capture_output=True)
+        player = self.target/"NEW_SWplayer.exe"
+        old = game_exe.read_bytes()
+        player.write_bytes(old)
         archive = self.package()
-        game = subprocess.Popen([str(game_exe)], creationflags=subprocess.CREATE_NO_WINDOW)
-        apply = subprocess.Popen([str(HELPER), "--apply", "--plan", str(self.plan(archive))], creationflags=subprocess.CREATE_NO_WINDOW)
+        game_done, ui_done = self.folder/"game-close", self.folder/"ui-close"
+        def launch(exe, *args):
+            return subprocess.Popen([str(exe), *map(str, args)], creationflags=subprocess.CREATE_NO_WINDOW)
+        game = launch(game_exe, game_done)
+        wrapper = launch(player, game_done)
+        ui = launch(player, ui_done)
+        apply = launch(HELPER, "--apply", "--plan", self.plan(archive), "--parent-pid", ui.pid)
         try:
-            time.sleep(.4)
-            self.assertIsNone(apply.poll())
-            self.assertEqual(b"old-player", (self.target/"NEW_SWplayer.exe").read_bytes())
-            self.assertEqual("waiting", json.loads((self.target/"profile/update-status.json").read_text())["status"])
-            status = self.job/"status.json"
-            self.assertEqual(0, self.call("--status", "--target", self.target, "--output", status))
-            self.assertTrue(json.loads(status.read_text())["update_running"])
-            game.wait(timeout=5)
+            result = self.target/"profile/update-status.json"
+            deadline = time.monotonic()+6
+            while not result.exists() and time.monotonic() < deadline and apply.poll() is None:
+                time.sleep(.03)
+            self.assertTrue(result.exists())
+            status = json.loads(result.read_text())
+            self.assertEqual("closing", status["status"], status)
+            self.assertEqual(old, (Path(status["backup"])/player.name).read_bytes())
+            self.assertEqual(b"new-player", player.read_bytes())
+            query = self.job/"status.json"
+            self.assertEqual(0, self.call("--status", "--target", self.target, "--output", query))
+            self.assertTrue(json.loads(query.read_text())["update_running"])
+            self.assertTrue(json.loads(query.read_text())["game_running"])
+            self.assertIsNone(ui.poll())
+            ui_done.touch()
             self.assertEqual(0, apply.wait(timeout=8))
-            self.assertEqual(b"new-player", (self.target/"NEW_SWplayer.exe").read_bytes())
-            self.assertEqual(0, self.call("--status", "--target", self.target, "--output", status))
-            self.assertFalse(json.loads(status.read_text())["update_running"])
+            self.assertEqual("installed", json.loads(result.read_text())["status"])
+            self.assertIsNone(game.poll())
+            self.assertIsNone(wrapper.poll())
+            self.assertEqual(0, self.call("--status", "--target", self.target, "--output", query))
+            self.assertFalse(json.loads(query.read_text())["update_running"])
         finally:
-            for process in (game, apply):
-                if process.poll() is None:
+            game_done.touch(exist_ok=True)
+            ui_done.touch(exist_ok=True)
+            for process in (ui, game, wrapper, apply):
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
                     process.kill()
-                process.wait()
+                    process.wait()
+
+    def test_rejects_unrelated_parent_before_swapping(self):
+        self.assertEqual(1, self.call("--apply", "--plan", self.plan(self.package()), "--parent-pid", os.getpid()))
+        self.assertEqual(b"old-player", (self.target/"NEW_SWplayer.exe").read_bytes())
+        self.assertEqual("invalid_target", json.loads((self.target/"profile/update-status.json").read_text())["code"])
 
 
 if __name__ == "__main__":

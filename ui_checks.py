@@ -81,6 +81,10 @@ def run(window, app_root):
             service.state = state
             window._render_updates()
             assert (str(window.update_action.cget("state")) == "normal") == enabled
+            if state == "ready":
+                assert "只會重新啟動播放器" in window.update_detail.cget("text")
+            if state == "scheduled":
+                assert "無須關閉遊戲" in window.update_detail.cget("text")
             contained(window.update_action, window.views, "Update action in "+state+" state")
         checks.append("Release notes and update state controls render without installation")
         service.state, service.release = "idle", None

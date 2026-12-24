@@ -129,6 +129,7 @@ class AudioPlayer:
         self.dry_run = dry_run
         self._current = None
         self._paused = False
+        self._resume_offset = 0
         self._mixer = None
 
     def _ready(self):
@@ -162,12 +163,14 @@ class AudioPlayer:
             mixer.music.set_volume(self.volume)
             mixer.music.play(loops=-1 if track.loop else 0, fade_ms=max(0, self.crossfade_ms))
         self._current, self._paused = track, False
+        self._resume_offset = 0
 
     def stop(self):
         if self._mixer and self._mixer.get_init():
             self._mixer.music.stop()
             self._mixer.music.unload()
         self._current, self._paused = None, False
+        self._resume_offset = 0
 
     def toggle_pause(self):
         if not self._current:
@@ -176,13 +179,27 @@ class AudioPlayer:
         if not self.dry_run and self._mixer and self._mixer.get_init():
             (self._mixer.music.pause if self._paused else self._mixer.music.unpause)()
 
+    def resume_position(self, seconds):
+        if self.dry_run or not self._current or not self.playing:
+            return
+        # SDL_mixer has format-dependent seeking support. Keep the same
+        # track playing from the start when this decoder cannot seek.
+        from pygame import error as MixerError
+        try:
+            position = float(seconds)
+            if 0 < position < 86400 and self._current.path.suffix.lower() in (".ogg", ".mp3"):
+                self._mixer.music.set_pos(position)
+                self._resume_offset = position
+        except (TypeError, ValueError, OverflowError, MixerError):
+            pass
+
     def set_volume(self, value):
         self.volume = max(0, min(1, value))
         if self._mixer and self._mixer.get_init():
             self._mixer.music.set_volume(self.volume)
 
     def position_seconds(self):
-        return max(0, self._mixer.music.get_pos()/1000) if self._mixer and self._mixer.get_init() else 0
+        return self._resume_offset + max(0, self._mixer.music.get_pos()/1000) if self._mixer and self._mixer.get_init() else 0
 
     def duration_seconds(self, track):
         return self._ready().Sound(str(track.path)).get_length() if not self.dry_run else None

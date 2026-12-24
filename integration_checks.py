@@ -37,12 +37,16 @@ def run(core, extension, original_config, app_root):
             # Deliberately retain an old saved setting; automatic flows must
             # still accept ranked BAN and direct custom-room transitions.
             config["monitor_mode"] = "casual"
+            if mode is None:
+                config["_resume_battle"] = {"battle_id": 101, "track": config["tracks"]["IN_GAME"]["files"][1],
+                                            "paused": True, "position": 0.2}
             received = []
             monitor = core.LogBgmMonitor(config, on_event=received.append, dry_run=False, base_dir=Path(app_root) / "profile")
             monitor.direct_commands = queue.Queue()
             finished = threading.Event()
             stage = [0]
             early = []
+            paused_after_resume = []
             local_name = config["player_name"]
             state = "RESULT_WIN" if outcome == "victory" else "RESULT_LOSE"
             word = "Win" if outcome == "victory" else "Lose"
@@ -84,6 +88,8 @@ def run(core, extension, original_config, app_root):
                     if not with_direct:
                         return []
                     self.step += 1
+                    if mode is None and self.step == 2:
+                        paused_after_resume.append(monitor.player.paused)
                     # Replay the team-2 transitions observed on Steam 3.4.0.
                     result = (0, 1) if outcome == "victory" else (1, 0)
                     points = (0, 3500) if outcome == "victory" else (1000, 0)
@@ -124,10 +130,13 @@ def run(core, extension, original_config, app_root):
                 assert monitor.detected_mode == mode, (mode, monitor.detected_mode)
                 phases = [event.state for event in received]
                 if mode is None:
-                    assert phases == [state], ("Match reset interrupted the result", phases)
+                    assert paused_after_resume == [True], "Update lost the paused battle state"
+                    assert phases == ["IN_GAME", state], ("Match reset interrupted the result", phases)
+                    assert [c[4] for c in calls if c[0] == "IN_GAME"] == [config["_resume_battle"]["track"]]
                 else:
                     assert "LOADING" in phases and "IN_GAME" in phases
                 assert monitor.player.current.state == state, "Result music stopped before the real lobby"
+                assert not monitor.player.paused, "Battle pause carried over to the knockout"
                 assert ("BAN" in phases) == (mode in ("rank", "custom")), phases
             finally:
                 monitor.stop()
@@ -147,6 +156,8 @@ def run(core, extension, original_config, app_root):
             for path in materialize(Path(app_root)/"diagnostics/fixtures"):
                 player.play(core.Track("IN_GAME", path, path.stem))
                 assert player.playing, "Bundled audio codec failed: "+path.suffix
+                player.resume_position(.01)
+                assert player.playing, "Resuming stopped playback: "+path.suffix
                 codecs.append(path.suffix[1:])
                 player.stop()
         finally:

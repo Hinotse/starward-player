@@ -64,6 +64,7 @@ class PlayerWindow:
         self.next_library_scan = 0
         self.updates = UpdateService(app_root(), self.config_path.parent)
         self.update_close_pending = False
+        self.lifecycle = None
         self.preview = preview
         self.closed = False
         self.native_icons = []
@@ -78,6 +79,8 @@ class PlayerWindow:
         self.root.option_add("*Font", (FONT, 10))
         self.root.option_add("*tearOff", False)
         self.root.protocol("WM_DELETE_WINDOW", self.close)
+        if config.get("_minimize_after_update"):
+            self.root.iconify()
         self.events = queue.Queue()
         self.history = deque(maxlen=4)
         self.durations = {}
@@ -577,7 +580,16 @@ class PlayerWindow:
         if self.updates.state == "available":
             self.updates.download()
         elif self.updates.state == "ready":
-            self.updates.install()
+            watch = self.lifecycle.watch if self.lifecycle else None
+            current = self.monitor.player.current
+            battle = getattr(self.monitor, "battle_id", None)
+            resume = None
+            if watch and battle and current and current.state == "IN_GAME":
+                duration = self.durations.get(str(current.path))
+                position = self.monitor.player.position_seconds()
+                resume = {"battle_id": battle, "track": str(current.path),
+                          "paused": self.monitor.player.paused, "position": position % duration if duration else 0}
+            self.updates.install(watch.pid if watch else None, resume)
         self._render_updates()
 
     def _render_updates(self):
@@ -589,9 +601,9 @@ class PlayerWindow:
             "current": ("目前已是最新版本", "目前版本  v"+service.version),
             "available": ("有新版本可用  v"+version, "下載後，您可以選擇安裝更新。"),
             "downloading": ("正在下載並驗證更新…", "播放會繼續，完成後即可安裝。"),
-            "ready": ("更新已準備就緒  v"+version, "按下安裝後，播放器會重新啟動。若遊戲正在執行，會等到遊戲結束後再安裝。"),
-            "scheduling": ("正在安排安裝…", "正在確認遊戲狀態。"),
-            "scheduled": ("已排定更新", "遊戲結束後會自動安裝，您可以繼續遊玩。"),
+            "ready": ("更新已準備就緒  v"+version, "只會重新啟動播放器，音樂會短暫中斷。您可以繼續遊玩。"),
+            "scheduling": ("正在準備安裝…", "正在確認更新狀態。"),
+            "scheduled": ("正在更新播放器…", "安裝完成後會自動重新啟動播放器，無須關閉遊戲。"),
             "installing": ("即將安裝更新…", "播放器正在儲存設定並關閉。"),
             "error": ("更新未完成", ERRORS.get(service.error, ERRORS["install_failed"])),
         }

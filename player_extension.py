@@ -41,8 +41,8 @@ def install(core, app_root, event_filename="events.jsonl"):
         with event_path.open("a", encoding="utf-8") as output:
             output.write(json.dumps(payload) + "\n")
 
-    def play_state(monitor, state, instant=False):
-        track = choose_battle_track(monitor) if state == "IN_GAME" else monitor.playlist_manager.choose(state)
+    def play_state(monitor, state, instant=False, selected=None):
+        track = selected or (choose_battle_track(monitor) if state == "IN_GAME" else monitor.playlist_manager.choose(state))
         if not track or not track.path.is_file():
             return False
         fade = monitor.player.crossfade_ms
@@ -219,7 +219,24 @@ def install(core, app_root, event_filename="events.jsonl"):
                                         monitor.on_event(core.StateEvent(source="Starward", state="LOBBY", line="已離開訓練場", path=source.game_root / "GameAssembly.dll"))
                         elif event["event"] == "battle_attached":
                             gate.attach(event["battle_id"])
+                            monitor.battle_id = event["battle_id"]
                             record("battle_attached", battle_id=event["battle_id"], self_team=event["self_team"], already_finished=event["already_finished"])
+                            # On a restart the log tail begins after ON GAME START.
+                            # Use only an active, unfinished battle, never a loading
+                            # scene, replay, training session, or already-ended match.
+                            if (not event["already_finished"] and event.get("battle_state") in (1, 2, 7)
+                                    and monitor.detector.phase is None):
+                                monitor.detector._phase = "IN_GAME"
+                                resume = monitor.config.pop("_resume_battle", {})
+                                tracks = monitor.playlists.get("IN_GAME", [])
+                                old = next((track for track in tracks if str(track.path) == resume.get("track")
+                                            and resume.get("battle_id") == event["battle_id"]), None)
+                                if play_state(monitor, "IN_GAME", selected=old) and old:
+                                    monitor.player.resume_position(resume.get("position", 0))
+                                    if resume.get("paused"):
+                                        monitor.player.toggle_pause()
+                                if monitor.on_event:
+                                    monitor.on_event(core.StateEvent(source="Starward", state="IN_GAME", line="已重新連線至對戰", path=source.game_root / "GameAssembly.dll"))
                         elif event["event"] == "direct_outcome":
                             state = "RESULT_WIN" if event["outcome"] == "victory" else "RESULT_LOSE"
                             record("direct_outcome", **{k: v for k, v in event.items() if k != "event"})

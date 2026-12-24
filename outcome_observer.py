@@ -110,7 +110,8 @@ class OutcomeDetector:
             self.current_battle = identity
             self.pending_result = None
             self.seen_result = values is not None
-            events.append({"event": "battle_attached", "battle_id": identity[0], "self_team": team, "already_finished": self.seen_result})
+            events.append({"event": "battle_attached", "battle_id": identity[0], "self_team": team,
+                           "already_finished": self.seen_result, "battle_state": data["battle_state"]})
         if self.seen_result or values is None or team not in (1, 2):
             self.pending_result = None
             return events

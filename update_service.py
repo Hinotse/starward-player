@@ -47,11 +47,12 @@ ERRORS = {
     "missing_assets": "此發佈尚未提供完整的 Windows 更新檔案。",
     "invalid_package": "更新套件不完整或格式不符，已取消安裝。",
     "checksum_mismatch": "更新檔案驗證失敗，已取消安裝。請重新下載。",
-    "not_installed": "請完整解壓縮 Starward Player，保留執行檔、VERSION 與更新元件。",
-    "player_running": "播放器仍在執行，請關閉後再試。",
-    "game_running": "遊戲或啟動器仍在執行，請結束後再試。",
+    "not_installed": "請使用 GitHub 發佈的 StarwardPlayer.exe。",
+    "player_running": "更新已安裝，請重新開啟播放器。遊戲可繼續執行。",
+    "restart_failed": "更新已安裝，請手動開啟播放器。遊戲可繼續執行。",
+    "update_in_progress": "更新正在進行中，請稍候。",
     "already_current": "此版本已安裝，無須再次更新。",
-    "install_failed": "安裝失敗，已嘗試還原原有程式。請查看 profile/update-status.json。",
+    "install_failed": "無法安裝更新，請確認播放器資料夾可寫入後再試。",
     "helper_missing": "找不到更新元件，請從 GitHub 下載完整安裝包。",
 }
 
@@ -150,7 +151,7 @@ class UpdateService:
                 metadata.unlink(missing_ok=True)
         return self._start("downloading", operation)
 
-    def install(self):
+    def install(self, game_pid=None, resume=None):
         if self.state != "ready" or not self.prepared or not self.installed:
             return False
 
@@ -158,8 +159,11 @@ class UpdateService:
             status = self._call("--status", "--target", self.root)
             if status.get("update_running"):
                 return "scheduled", None
-            running = bool(status["game_running"])
-            plan = dict(self.prepared, restart=not running)
+            plan = dict(self.prepared, restart=True)
+            if game_pid:
+                plan["game_pid"] = int(game_pid)
+                if resume:
+                    plan["resume_battle"] = resume
             job = Path(plan["job"]).resolve()
             job.relative_to((self.root/"profile"/"updates").resolve())
             plan_path = job/"install-plan.json"
@@ -171,7 +175,8 @@ class UpdateService:
                 [str(helper_copy), "--apply", "--plan", str(plan_path), "--parent-pid", str(os.getpid())],
                 cwd=str(self.root), env=dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1"),
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            return ("scheduled" if running else "installing"), None
+            # Keep the UI alive until the helper verifies and swaps the EXE.
+            return "scheduled", None
         return self._start("scheduling", operation)
 
     def poll(self):

@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
-using System.Linq;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -177,13 +176,6 @@ internal static class UpdateHelper
             throw new UpdateFailure("invalid_package", "An update path escapes its target directory.");
     }
 
-    private static string Destination(string name, string target)
-    {
-        if (name == "StarwardPlayer.exe") return Path.GetFileName(PlayerPath(target));
-        // All other components now live inside the single executable.
-        return null;
-    }
-
     private static Dictionary<string, object> VerifyPackage(string zipPath, string stage, string version)
     {
         string prefix = "StarwardPlayer-v" + StableVersion(version) + "-win-x64/";
@@ -318,104 +310,75 @@ internal static class UpdateHelper
         return true;
     }
 
+    private static Process PlayerProcess(int pid, string player)
+    {
+        if (pid <= 0) return null;
+        Process process;
+        try { process = Process.GetProcessById(pid); }
+        catch (ArgumentException) { return null; }
+        try
+        {
+            if (!process.HasExited && !String.Equals(process.MainModule.FileName, player, StringComparison.OrdinalIgnoreCase))
+                throw new UpdateFailure("invalid_target", "The waiting process is not the installed player.");
+            return process;
+        }
+        catch { process.Dispose(); throw; }
+    }
+
     private static void Apply(string planPath, int parentPid)
     {
         var plan = ReadJson(planPath); string target = Target(Text(plan, "target"));
         string job = Text(plan, "job"), stage = Text(plan, "stage"), zipPath = Text(plan, "zip");
         Under(Path.Combine(target, "profile", "updates"), job); Under(job, planPath); Under(job, stage); Under(job, zipPath);
         string resultPath = Path.Combine(target, "profile", "update-status.json");
+        string backup = null;
+        bool replaced = false;
         try
         {
             string version = StableVersion(Text(plan, "version"));
             if (DigestFile(zipPath) != Text(plan, "sha256")) throw new UpdateFailure("checksum_mismatch", "The cached update was changed.");
             string verified = Path.Combine(job, "apply-"+Guid.NewGuid().ToString("N"));
-            var manifest = VerifyPackage(zipPath, verified, version);
-            WriteJson(resultPath, new { status = "waiting", version = version });
-            while (GameRunning(target)) Thread.Sleep(500);
-            WriteJson(resultPath, new { status = "closing", version = version });
-            if (parentPid > 0)
-            {
-                try
-                {
-                    using (Process parent = Process.GetProcessById(parentPid))
-                    {
-                        if (!parent.HasExited && !String.Equals(parent.MainModule.FileName, PlayerPath(target), StringComparison.OrdinalIgnoreCase))
-                            throw new UpdateFailure("invalid_target", "The waiting process is not the installed player.");
-                        if (!parent.WaitForExit(30000)) throw new UpdateFailure("player_running", "The player did not finish closing.");
-                    }
-                }
-                catch (ArgumentException) { }
-                catch (InvalidOperationException) { } // The player exited between the process queries.
-            }
-            using (Process companion = FindRunning(Path.Combine(target, "StarwardWithBGM.exe")))
-                if (companion != null && !companion.WaitForExit(10000)) throw new UpdateFailure("game_running", "The game launcher is still active.");
-            // A one-file build has a bootloader parent and a Python child.
-            // Wait for both, including temporary-runtime cleanup, before copying.
-            DateTime deadline = DateTime.UtcNow.AddSeconds(15);
-            while (true)
-            {
-                using (Process player = FindRunning(PlayerPath(target))) if (player == null) break;
-                if (DateTime.UtcNow > deadline) throw new UpdateFailure("player_running", "The player is still running.");
-                Thread.Sleep(100);
-            }
-            if (GameRunning(target)) throw new UpdateFailure("game_running", "The game was reopened before installation.");
+            VerifyPackage(zipPath, verified, version);
             string installedVersion = InstalledVersion(target);
             if (installedVersion != null && new Version(installedVersion) >= new Version(version))
                 throw new UpdateFailure("already_current", "This version is already installed.");
-            string backup = Path.Combine(target, "Backup-before-update-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N").Substring(0,8));
-            Directory.CreateDirectory(backup);
-            var files = new List<Dictionary<string, object>>();
-            foreach (object item in (object[])manifest["files"])
+            string player = PlayerPath(target);
+            using (Process parent = PlayerProcess(parentPid, player))
             {
-                var entry = Object(item); string name = Text(entry, "path"), destination = Destination(name, target);
-                if (destination == null) continue;
-                string output = Path.Combine(target, destination); Under(target, output);
-                bool existed = File.Exists(output);
-                if (existed) File.Copy(output, Path.Combine(backup, destination), false);
-                files.Add(new Dictionary<string, object> { {"name", destination}, {"source", Path.Combine(verified,name)}, {"existed", existed} });
-            }
-            WriteJson(Path.Combine(backup, "files.json"), files);
-            var changed = new List<Dictionary<string, object>>();
-            try
-            {
-                WriteJson(resultPath, new { status = "installing", version = version });
-                foreach (var file in files)
+                backup = Path.Combine(job, "rollback-"+Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(backup);
+                string previous = Path.Combine(backup, Path.GetFileName(player));
+                // Windows can keep the launcher mapped to the backup image.
+                // Swap first, so a failed validation or swap leaves the UI open.
+                File.Replace(Path.Combine(verified,"StarwardPlayer.exe"), player, previous);
+                replaced = true;
+                if (parent != null && !parent.HasExited)
                 {
-                    string output = Path.Combine(target,Text(file,"name"));
-                    string pending = Path.Combine(target,".player-update-"+Guid.NewGuid().ToString("N")+".tmp");
-                    try
-                    {
-                        File.Copy(Text(file,"source"), pending, false);
-                        if (File.Exists(output)) File.Replace(pending, output, null);
-                        else File.Move(pending, output);
-                        changed.Add(file);
-                    }
-                    finally { if (File.Exists(pending)) File.Delete(pending); }
+                    WriteJson(resultPath, new { status = "closing", version = version, backup = backup });
+                    if (!parent.WaitForExit(30000))
+                        throw new UpdateFailure("player_running", "The new player will be used on next launch.");
                 }
-            }
-            catch
-            {
-                foreach (var file in changed.AsEnumerable().Reverse())
+                object resume;
+                plan.TryGetValue("resume_battle", out resume);
+                WriteJson(resultPath, new { status = "installed", version = version, backup = backup, resume_battle = resume });
+                object restart;
+                if (plan.TryGetValue("restart", out restart) && Convert.ToBoolean(restart))
                 {
-                    string output = Path.Combine(target,Text(file,"name")); Under(target, output);
-                    if (Convert.ToBoolean(file["existed"])) File.Copy(Path.Combine(backup,Text(file,"name")), output, true);
-                    else if (File.Exists(output)) File.Delete(output);
+                    string arguments = "--after-update";
+                    object session;
+                    if (plan.TryGetValue("game_pid", out session) && session is int && (int)session > 0)
+                        arguments += " --game-pid " + ((int)session).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    var start = new ProcessStartInfo(player, arguments) { WorkingDirectory = target, UseShellExecute = false };
+                    start.EnvironmentVariables["PYINSTALLER_RESET_ENVIRONMENT"] = "1";
+                    Process.Start(start);
                 }
-                throw;
-            }
-            WriteJson(resultPath, new { status = "installed", version = version, backup = backup });
-            object restart;
-            if (plan.TryGetValue("restart", out restart) && Convert.ToBoolean(restart))
-            {
-                var start = new ProcessStartInfo(PlayerPath(target)) { WorkingDirectory = target, UseShellExecute = false };
-                start.EnvironmentVariables["PYINSTALLER_RESET_ENVIRONMENT"] = "1";
-                Process.Start(start);
             }
         }
         catch (Exception error)
         {
             var known = error as UpdateFailure;
-            WriteJson(resultPath, new { status = "error", code = known == null ? "install_failed" : known.Code, message = error.Message });
+            string code = known != null ? known.Code : (replaced ? "restart_failed" : "install_failed");
+            WriteJson(resultPath, new { status = "error", code = code, message = error.Message, backup = backup });
             throw;
         }
     }

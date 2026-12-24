@@ -122,7 +122,18 @@ def main():
         if not diagnostic:
             from game_lifecycle import apply_session_game_root
             game_pid = int(sys.argv[sys.argv.index("--game-pid")+1]) if "--game-pid" in sys.argv else None
-            apply_session_game_root(config, root, game_pid)
+            linked = apply_session_game_root(config, root, game_pid)
+            if "--after-update" in sys.argv and game_pid is not None:
+                # A Steam session might have ended while the player restarted.
+                if not linked:
+                    return 0
+                config["_minimize_after_update"] = True
+                try:
+                    update = json.loads((profile/"update-status.json").read_text(encoding="utf-8-sig"))
+                    if isinstance(update.get("resume_battle"), dict):
+                        config["_resume_battle"] = update["resume_battle"]
+                except (OSError, ValueError, AttributeError):
+                    pass
         if testing or preview or not config_path.exists():
             core.save_config(config, config_path)
         event_name = "self-test-events.jsonl" if "--self-test" in sys.argv else "ui-check-events.jsonl" if testing else "preview-events.jsonl" if preview else "events.jsonl"
@@ -136,9 +147,9 @@ def main():
         lifecycle = None
         if not diagnostic:
             from game_lifecycle import GameLifecycle
-            game_pid = int(sys.argv[sys.argv.index("--game-pid")+1]) if "--game-pid" in sys.argv else None
             executable = sys.executable if getattr(sys, "frozen", False) else root/"StarwardPlayer.exe"
             lifecycle = GameLifecycle(window, root, executable, config, game_pid)
+            window.lifecycle = lifecycle
             lifecycle.start()
         if "--check-ui" in sys.argv:
             def check_ui():
