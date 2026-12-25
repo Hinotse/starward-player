@@ -1,10 +1,11 @@
 """Follow observed game events without a manually selected match mode."""
 
 import re
-from training_flow import install_training_flow, is_training_entry
+from offline_flow import offline_entry
 
 
-MODE_LABELS = {"rank": "排位對戰", "casual": "休閒對戰", "custom": "自訂對戰", "training": "訓練場"}
+MODE_LABELS = {"rank": "排位對戰", "casual": "休閒對戰", "custom": "自訂對戰",
+               "training": "訓練場", "replay": "對戰回放"}
 TERMINAL = {"RESULT_WIN", "RESULT_LOSE"}
 TYPE_PATTERN = re.compile(r"\bType:(\w+)")
 ACTIVE_PAGE = re.compile(r"\[UI_LOG\].*\.prefab(?: IsShow:True|:Active)(?:\s|$)")
@@ -30,18 +31,6 @@ def accepts_transition(current, target, line, battle_end=False, result_signal=Fa
     return current in allowed.get(target, set())
 
 
-def install_automatic_flow(core):
-    def accept(detector, state, text):
-        return accepts_transition(
-            detector._phase, state, text,
-            getattr(detector, "_battle_end_seen", False),
-            getattr(detector, "_result_signal_seen", False),
-        )
-
-    core.LogStateDetector._accept = accept
-    install_training_flow(core)
-
-
 class MatchModeObserver:
     """Informational mode labels; playback never depends on identifying one."""
 
@@ -54,9 +43,15 @@ class MatchModeObserver:
 
     def observe(self, line):
         previous = self.mode
-        if is_training_entry(line):
-            self.mode = "training"
+        offline = offline_entry(line)
+        if offline:
+            self.mode = offline
             self.matchmaking_seen = False
+        if self.mode in ("training", "replay"):
+            if "Load State StateBattleNet" in line:
+                self.reset()
+            elif "Load State StateLobby" not in line and "LoadSceneAsync: LobbyMain" not in line:
+                return self.mode != previous
         if "Load State StateLobby" in line or "LoadSceneAsync: LobbyMain" in line:
             self.mode = None
             self.matchmaking_seen = False

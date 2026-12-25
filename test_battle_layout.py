@@ -74,6 +74,28 @@ class BattleFixture:
 
 
 class BattleLayoutTests(unittest.TestCase):
+    def test_replay_waits_for_loading_and_does_not_interpret_recorded_scores(self):
+        reader = BattleFixture()
+        layout = find_core(reader)
+        reader.strings[0x2600] = "StateBattleReplay"
+        reader.types["", "StateBattleReplay"] = [
+            ("mIsReplaying", 0xEC, 2), ("mIsPaused", 0xED, 2), ("mIsGameEnd", 0x108, 2),
+            ("mHasReplayError", 0x109, 2), ("mLoadPage", 0x120, 0x12)]
+        reader.memory.update({0x20EC: bytes([1]), 0x20ED: bytes([0]), 0x2108: bytes([0]), 0x2109: bytes([0])})
+        reader.words[0x2120] = 0x5000
+        self.assertFalse(snapshot(reader, layout)["ready"])
+        reader.words[0x2120] = 0
+        reader.finish(winner=1)
+        playing = snapshot(reader, layout)
+        self.assertTrue(playing["replay"] and playing["ready"])
+        self.assertNotIn("team_result", playing)
+        reader.memory[0x20EC], reader.memory[0x20ED] = bytes([0]), bytes([1])
+        self.assertTrue(snapshot(reader, layout)["ready"])
+        reader.memory[0x2108] = bytes([1])
+        self.assertFalse(snapshot(reader, layout)["ready"])
+        reader.memory[0x2108], reader.memory[0x2109] = bytes([0]), bytes([1])
+        self.assertFalse(snapshot(reader, layout)["ready"])
+
     def test_both_layouts_read_the_correct_team_and_early_result_once(self):
         for current in (False, True):
             for winner in (1, 2):

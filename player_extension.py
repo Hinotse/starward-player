@@ -8,15 +8,13 @@ import time
 
 from result_gate import ResultGate
 from state_source import StateSource
-from automatic_flow import MatchModeObserver, install_automatic_flow
+from automatic_flow import MatchModeObserver, MODE_LABELS
 from battle_music import choose_battle_track
-from training_flow import clear_training, set_training_phase
 
 
 def install(core, app_root, event_filename="events.jsonl"):
     if getattr(core.LogBgmMonitor, "_direct_extension_installed", False):
         return
-    install_automatic_flow(core)
     app_root = Path(app_root)
     event_path = app_root / "diagnostics" / event_filename
     status = {"text": "Waiting for Starward", "code": "waiting"}
@@ -163,6 +161,8 @@ def install(core, app_root, event_filename="events.jsonl"):
                         if state == "LOBBY":
                             match_mode.reset()
                             monitor.detected_mode = None
+                        if state == "LOBBY" or monitor.detector.offline_mode:
+                            monitor.battle_id = None
                         if state in ("LOADING", "IN_GAME"):
                             gate.new_log_battle()
                         if state == "IN_GAME":
@@ -186,38 +186,47 @@ def install(core, app_root, event_filename="events.jsonl"):
                                 continue
                             monitor.detector.reset()
                             monitor.detector._phase = "LOBBY"
+                            monitor.battle_id = None
                             match_mode.reset()
                             monitor.detected_mode = None
                             play_state(monitor, "LOBBY")
                             record("lobby_entered", state="LOBBY")
                             if monitor.on_event:
                                 monitor.on_event(core.StateEvent(source="Starward", state="LOBBY", line="已進入大廳", path=source.game_root / "GameAssembly.dll"))
-                        elif event["event"] in ("training_loading", "training_started"):
-                            phase = "IN_GAME" if event["event"] == "training_started" else "LOADING"
-                            already_started = getattr(monitor.detector, "_training_started", False)
-                            already_loading = getattr(monitor.detector, "_training_active", False) and monitor.detector.phase == "LOADING"
-                            monitor.detected_mode = match_mode.mode = "training"
-                            if (phase == "IN_GAME" and already_started) or (phase == "LOADING" and already_loading):
+                        elif event["event"] in ("training_loading", "training_started", "replay_loading", "replay_started"):
+                            mode, action = event["event"].split("_")
+                            phase = "IN_GAME" if action == "started" else "LOADING"
+                            monitor.detected_mode = match_mode.mode = mode
+                            monitor.battle_id = None
+                            if not monitor.detector.offline_phase(mode, phase):
                                 continue
-                            set_training_phase(monitor.detector, phase)
                             gate.new_log_battle()
                             if phase == "IN_GAME":
                                 monitor.player._current = None
                             play_state(monitor, phase)
                             record(event["event"], state=phase)
                             if monitor.on_event:
-                                monitor.on_event(core.StateEvent(source="Starward", state=phase, line="訓練場已開始" if phase == "IN_GAME" else "正在載入訓練場", path=source.game_root / "GameAssembly.dll"))
-                        elif event["event"] == "training_exited":
-                            clear_training(monitor.detector)
+                                label = MODE_LABELS[mode]
+                                message = label+"已開始" if phase == "IN_GAME" else "正在載入"+label
+                                monitor.on_event(core.StateEvent(source="Starward", state=phase, line=message, path=source.game_root / "GameAssembly.dll"))
+                        elif event["event"] in ("training_exited", "replay_exited"):
+                            mode = event["event"].split("_")[0]
+                            # The log may already have advanced to the next scene.
+                            if monitor.detector.offline_mode != mode:
+                                continue
+                            monitor.detector.reset()
+                            match_mode.reset()
+                            monitor.detected_mode = None
                             if event.get("state") == "StateLobby":
-                                monitor.detected_mode = None
-                                match_mode.reset()
-                                if monitor.detector.phase != "LOBBY":
-                                    monitor.detector._phase = "LOBBY"
-                                    play_state(monitor, "LOBBY")
-                                    if monitor.on_event:
-                                        monitor.on_event(core.StateEvent(source="Starward", state="LOBBY", line="已離開訓練場", path=source.game_root / "GameAssembly.dll"))
+                                monitor.detector._phase = "LOBBY"
+                                play_state(monitor, "LOBBY")
+                                if monitor.on_event:
+                                    monitor.on_event(core.StateEvent(source="Starward", state="LOBBY", line="已離開"+MODE_LABELS[mode], path=source.game_root / "GameAssembly.dll"))
                         elif event["event"] == "battle_attached":
+                            if monitor.detector.offline_mode:
+                                monitor.detector.reset()
+                                match_mode.reset()
+                                monitor.detected_mode = None
                             gate.attach(event["battle_id"])
                             monitor.battle_id = event["battle_id"]
                             record("battle_attached", battle_id=event["battle_id"], self_team=event["self_team"], already_finished=event["already_finished"])

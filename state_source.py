@@ -7,7 +7,7 @@ import time
 
 from runtime_inspector import Reader, K32, W, UnsupportedBuild
 from outcome_observer import OutcomeDetector, find_core, snapshot
-from training_flow import TrainingSessionDetector
+from offline_flow import OfflineSessionDetector
 from automatic_flow import LobbySessionDetector
 
 
@@ -47,7 +47,7 @@ class StateSource:
         self.reader = None
         self.core = None
         self.detector = OutcomeDetector()
-        self.training = TrainingSessionDetector()
+        self.offline = OfflineSessionDetector()
         self.lobby = LobbySessionDetector()
         self.next_attach = 0
         self.blocked = set()
@@ -59,7 +59,7 @@ class StateSource:
             self.reader = None
         self.core = None
         self.detector = OutcomeDetector()
-        self.training = TrainingSessionDetector()
+        self.offline = OfflineSessionDetector()
         self.lobby = LobbySessionDetector()
 
     def _attach(self, now):
@@ -78,7 +78,7 @@ class StateSource:
                 self.reader, self.core = reader, core
                 self.game_root = binary.parent
                 self.detector = OutcomeDetector()
-                self.training = TrainingSessionDetector()
+                self.offline = OfflineSessionDetector()
                 self.notify("direct_attached", pid=pid, game_root=str(self.game_root))
                 return
             except (OSError, ValueError, KeyError, StopIteration, RuntimeError, struct.error) as error:
@@ -105,8 +105,10 @@ class StateSource:
             return []
         try:
             data = snapshot(self.reader, self.core)
-            events = self.training.update(data)+self.lobby.update(data)
-            return events if data.get("training") else events+self.detector.update(data)
+            events = self.offline.update(data)+self.lobby.update(data)
+            if not (data.get("training") or data.get("replay")):
+                events += self.detector.update(data)
+            return events
         except (OSError, ValueError, KeyError, StopIteration, struct.error):
             # Scene objects can be destroyed during a read. Try the next sample.
             return []

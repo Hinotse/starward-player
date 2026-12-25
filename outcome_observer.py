@@ -17,7 +17,7 @@ import struct
 import time
 
 from runtime_inspector import Reader, UnsupportedBuild
-from training_flow import TRAINING_STATES, TrainingSessionDetector
+from offline_flow import TRAINING_STATES, REPLAY_STATE, OfflineSessionDetector
 
 
 @dataclass(frozen=True)
@@ -153,10 +153,44 @@ def read_parameters(reader, dictionary, dimensions):
     return result
 
 
+def replay_snapshot(reader, state):
+    """Resolve replay-only fields lazily so online matches do not depend on them."""
+    klass = reader.u64(state)
+    cache = getattr(reader, "_replay_offsets", {})
+    if klass not in cache:
+        detail = reader.class_details({"address": klass, "name": REPLAY_STATE, "namespace": ""}, include_methods=False)
+        fields = {field["name"]: field for field in detail["fields"]}
+        offsets = {}
+        for name, expected in (("mIsReplaying", BOOL), ("mIsPaused", BOOL), ("mIsGameEnd", BOOL),
+                               ("mHasReplayError", BOOL), ("mLoadPage", CLASS)):
+            field = fields.get(name)
+            if (not field or field["type_code"] != expected or field["attributes"] & 0x10
+                    or not 0x10 <= field["offset"] <= 0x400
+                    or (expected == CLASS and field["offset"] % 8)):
+                raise ValueError("Unexpected replay field layout")
+            offsets[name] = field["offset"]
+        cache[klass] = offsets
+        reader._replay_offsets = cache
+    offsets = cache[klass]
+
+    def flag(name):
+        return bool(reader.read(state+offsets[name], 1)[0])
+
+    ended = flag("mIsGameEnd") or flag("mHasReplayError")
+    playing = flag("mIsReplaying") or flag("mIsPaused")
+    ready = playing and not ended and not reader.u64(state+offsets["mLoadPage"])
+    return {"state": REPLAY_STATE, "replay": True, "ready": ready, "ended": ended}
+
+
 def snapshot(reader, layout):
     core = layout.static_fields
     state = reader.u64(core + layout.core_state)
     kind = class_name(reader, state)
+    if kind == REPLAY_STATE:
+        replay = replay_snapshot(reader, state)
+        if reader.u64(core+layout.core_state) != state:
+            raise ValueError("Replay changed during the sample")
+        return replay
     if kind in TRAINING_STATES:
         klass = reader.u64(state)
         cache = getattr(reader, "_training_offsets", {})
@@ -231,7 +265,7 @@ def main():
     log_position = log.stat().st_size if args.compare_log and log.exists() else 0
     start = time.perf_counter()
     detector = OutcomeDetector()
-    training = TrainingSessionDetector()
+    offline = OfflineSessionDetector()
     previous = None
     output = args.output.open("a", encoding="utf-8", buffering=1)
 
@@ -247,12 +281,12 @@ def main():
             try:
                 data = snapshot(reader, core)
                 identity = (data.get("battle_id"), data.get("component"))
-                signature = (data["state"], identity, data.get("battle_state"), data.get("team_result"), data.get("server_end"), data.get("server_result"))
+                signature = (data["state"], identity, data.get("ready"), data.get("battle_state"), data.get("team_result"), data.get("server_end"), data.get("server_result"))
                 if signature != previous:
                     emit("state_changed", **data)
                     previous = signature
-                events = training.update(data)
-                if not data.get("training"):
+                events = offline.update(data)
+                if not (data.get("training") or data.get("replay")):
                     events += detector.update(data)
                 for event in events:
                     emit(**event)

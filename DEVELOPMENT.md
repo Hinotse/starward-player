@@ -46,7 +46,7 @@ Steam 提供的遊戲執行路徑可位於任意資料夾；啟動器會記錄�
 | `player_core.py` | 自行實作的音訊、設定、播放清單與遊戲紀錄引擎 |
 | `sound_library.py`、`modern_ui.py` | Sound 資料夾掃描、歌曲整理與深色繁體中文介面 |
 | `player_extension.py` | 播放執行緒、操作指令與遊戲事件整合 |
-| `automatic_flow.py`、`battle_music.py`、`training_flow.py` | 對戰流程、選曲與訓練場 |
+| `automatic_flow.py`、`battle_music.py`、`offline_flow.py` | 對戰流程、選曲、訓練場與回放 |
 | `state_source.py`、`outcome_observer.py`、`runtime_inspector.py` | 唯讀遊戲狀態偵測 |
 | `GameLauncher.cs`、`game_lifecycle.py` | 遊戲啟動與關閉連動 |
 | `LaunchStarward.bat` | 相對 Steam 啟動路徑，啟動後立即結束命令視窗 |
@@ -57,7 +57,9 @@ Steam 提供的遊戲執行路徑可位於任意資料夾；啟動器會記錄�
 
 ## 音樂資料夾
 
-音樂以 EXE 旁的 `Sound` 資料夾為唯一來源。`rank` 對應 BAN 階段，`battle` 對應對戰及訓練；`matching`、`prepare` 為選用階段。UI 與音訊執行緒定期掃描，只有內容變更才更新清單，不會因此重啟當場歌曲或重設無關的隨機袋。設定只儲存循環與隨機偏好，沒有匯入檔案列表；首次升級會備份舊設定並整理歌曲，外部或共用檔案使用複製。
+音樂以 EXE 旁的 `Sound` 資料夾為唯一來源。`rank` 對應 BAN 階段，`battle` 對應對戰、訓練與回放；`matching`、`prepare` 為選用階段。UI 與音訊執行緒定期掃描，只有內容變更才更新清單，不會因此重啟當場歌曲或重設無關的隨機袋。設定只儲存循環與隨機偏好，沒有匯入檔案列表；首次升級會備份舊設定並整理歌曲，外部或共用檔案使用複製。
+
+回放使用 `StateBattleReplay`，沒有一般對戰的 `ON GAME START`。播放器會檢查回放是否已開始及載入畫面是否已關閉，也可從進入回放及關閉載入畫面的紀錄切換配樂。兩種來源共用一次選曲，回放不觸發線上對戰的勝敗音樂。
 
 ## 即時勝敗與遊戲更新
 

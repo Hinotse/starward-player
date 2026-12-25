@@ -137,6 +137,11 @@ def run(window, app_root):
         checks.append("Mini player and its settings are removed")
         pump_until(lambda: json.loads((window.config_path.parent/"obs"/"status.json").read_text(encoding="utf-8"))["title"] == Path(example).stem,
                    "OBS text output follows current playback")
+        window.monitor.detected_mode = "replay"
+        pump_until(lambda: "對戰回放" in window.now_badge.cget("text")
+                   and (window.config_path.parent/"obs"/"scene.txt").read_text(encoding="utf-8") == "對戰回放",
+                   "Replay mode appears in the player and OBS")
+        window.monitor.detected_mode = None
         window.show("overview")
         report["passed"] = True
     except BaseException as error:

@@ -654,7 +654,7 @@ class PlayerWindow:
         self.list_heading.configure(text=LABELS[state])
         description = next(d for k, _, d in STATES if k == state)
         if state == "IN_GAME":
-            description = "每場對戰隨機選一首" if self.config.get("battle_shuffle", True) else "每場對戰依檔名順序選一首"
+            description = "對戰、訓練與回放 · 隨機選曲" if self.config.get("battle_shuffle", True) else "對戰、訓練與回放 · 依檔名順序"
             self.shuffle_var.set(self.config.get("battle_shuffle", True))
             self.shuffle_check.grid()
         else:
@@ -826,7 +826,7 @@ class PlayerWindow:
                 self.last_track = identity
                 self.now_title.configure(text=self._short(track.title, 34))
                 self.footer_title.configure(text=self._short(track.title, 21))
-            label = LABELS.get(track.state, "手動播放")
+            label = self._track_label(track)
             self.now_badge.configure(text="目前播放  /  "+label)
             order = " · 每場隨機選曲" if track.state == "IN_GAME" and self.config.get("battle_shuffle", True) else ""
             self.now_detail.configure(text=MODE_LABELS.get(getattr(self.monitor, "detected_mode", None), "自動偵測遊戲進度")+order+" · "+("循環播放" if track.loop else "單次播放"))
@@ -857,8 +857,13 @@ class PlayerWindow:
         self._update_obs(track, playing)
         self.root.after(150, self._poll)
 
+    def _track_label(self, track):
+        if track.state == "IN_GAME" and getattr(self.monitor, "detected_mode", None) == "replay":
+            return MODE_LABELS["replay"]
+        return LABELS.get(track.state, "手動播放")
+
     def _update_obs(self, track, playing):
-        scene = LABELS.get(track.state, track.state) if track else "待機"
+        scene = self._track_label(track) if track else "待機"
         title = track.title if track else ""
         payload = (scene, title, playing)
         if payload == self.last_obs:

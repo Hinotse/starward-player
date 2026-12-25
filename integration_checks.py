@@ -9,6 +9,7 @@ import threading
 import time
 
 from outcome_observer import OutcomeDetector
+from offline_flow import OfflineSessionDetector
 
 
 def run(core, extension, original_config, app_root):
@@ -146,6 +147,7 @@ def run(core, extension, original_config, app_root):
                              "mixer_started": True, "serialized_playback": True})
         battle_order = check_battle_order(core, extension, original_config, app_root, play_calls)
         training = check_training(core, extension, original_config, app_root, play_calls)
+        replay = check_replay(core, extension, original_config, app_root, play_calls)
         legacy_logs = check_legacy_logs(core, extension, original_config, app_root, play_calls)
         lobby_resume = check_lobby_resume(core, extension, original_config, app_root, play_calls)
         folder_changes = check_folder_changes(core, extension, original_config, app_root, play_calls)
@@ -165,7 +167,10 @@ def run(core, extension, original_config, app_root):
     finally:
         extension.StateSource = original_source
         core.AudioPlayer.play = original_play
-    report = {"passed": True, "standalone": True, "cases": outcomes, "battle_order_checks": battle_order, "training_checks": training, "legacy_log_checks": legacy_logs, "lobby_resume_checks": lobby_resume, "folder_change_checks": folder_changes, "codec_checks": ["wav"]+codecs, "audio_driver": "dummy"}
+    report = {"passed": True, "standalone": True, "cases": outcomes, "battle_order_checks": battle_order,
+              "training_checks": training, "replay_checks": replay, "legacy_log_checks": legacy_logs,
+              "lobby_resume_checks": lobby_resume, "folder_change_checks": folder_changes,
+              "codec_checks": ["wav"]+codecs, "audio_driver": "dummy"}
     (Path(app_root) / "diagnostics" / "integration-checks.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print("Integration checks passed", json.dumps(report))
 
@@ -372,6 +377,80 @@ def check_folder_changes(core, extension, original_config, app_root, play_calls)
                 "ui_rescan_starts_current_phase": True}
     finally:
         monitor.stop()
+
+
+def check_replay(core, extension, original_config, app_root, play_calls):
+    """Play the observed 3.4.0 replay sequence through the actual audio worker."""
+    log_path = Path(app_root)/"diagnostics/test-replay.txt"
+    enter = ["Load State StateBattleReplay False", "[UI_LOG] PageBattleLoading.prefab IsShow:True",
+             "[UI_LOG] PageBattleLoading.prefab:Active", "LoadSceneAsync: caveV2"]
+    closed = ["[UI_LOG] PageBattleLoading.prefab:DisActive", "[UI_LOG] PageBattleLoading.prefab:Destory"]
+    stale = ["ON BATTLE END PUSH", "ON BATTLE RESULT PUSH",
+             "upload sdk battle player "+original_config["player_name"]+" SubChannelId:1 Result:Win"]
+    lobby = ["Load State StateLobby False", "LoadSceneAsync: LobbyMain"]
+    loading = {"state": "StateBattleReplay", "replay": True, "ready": False}
+    playing = dict(loading, ready=True)
+    exited = {"state": "StateLobby"}
+    scenarios = {
+        "log_only": [(enter, None), (closed, None), (stale, None), (lobby, None)],
+        "already_playing": [([], playing), ([], loading), ([], playing), (stale, exited)],
+        "direct_first": [([], loading), ([], playing), (enter+closed, playing), (stale, exited), (lobby, exited)],
+        "log_first": [(enter+closed, loading), (closed, playing), (stale, playing), (lobby, exited)],
+        "second_visit": [(enter, loading), (closed, playing), (lobby, exited)]*2,
+    }
+    results = []
+    for route, sequence in scenarios.items():
+        config = copy.deepcopy(original_config)
+        config.update(battle_shuffle=False, poll_interval_sec=.01, crossfade_ms=0)
+        done = threading.Event()
+        frames = iter(sequence)
+        samples = queue.Queue()
+        seen = []
+
+        class ReplayTailer:
+            def poll(self):
+                frame = next(frames, None)
+                if frame is None:
+                    done.set()
+                    return []
+                lines, data = frame
+                samples.put(data)
+                return [("Test", log_path, line) for line in lines]
+
+        class ReplaySource:
+            def __init__(self, cfg, notify):
+                self.game_root = Path(app_root)
+                self.sessions = OfflineSessionDetector()
+
+            def poll(self, now=None):
+                try:
+                    data = samples.get_nowait()
+                except queue.Empty:
+                    return []
+                return self.sessions.update(data) if data else []
+
+            def close(self):
+                pass
+
+        extension.StateSource = ReplaySource
+        monitor = core.LogBgmMonitor(config, on_event=lambda event: seen.append((event.state, monitor.detected_mode)),
+                                     dry_run=False, base_dir=Path(app_root)/"profile")
+        monitor.tailer = ReplayTailer()
+        before = len(play_calls)
+        monitor.start()
+        try:
+            assert done.wait(3), "Replay worker stalled"
+            calls = play_calls[before:]
+            visits = 2 if route == "second_visit" else 1
+            expected = (["IN_GAME", "LOBBY"] if route == "already_playing" else ["LOADING", "IN_GAME", "LOBBY"])*visits
+            assert [c[0] for c in calls] == expected, (route, calls)
+            assert [c[4] for c in calls if c[0] == "IN_GAME"] == config["tracks"]["IN_GAME"]["files"][:visits]
+            assert all(c[2] for c in calls), "Replay mixer failed to start"
+            assert seen == [(state, None if state == "LOBBY" else "replay") for state in expected], (route, seen)
+            results.append({"route": route, "battle_songs": visits, "no_result_music": True, "returns_to_lobby": True})
+        finally:
+            monitor.stop()
+    return results
 
 
 def check_training(core, extension, original_config, app_root, play_calls):

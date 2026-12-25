@@ -14,6 +14,7 @@ import re
 import threading
 
 from automatic_flow import accepts_transition, ACTIVE_PAGE
+from offline_flow import LOADING_CLOSED, offline_entry
 from sound_library import apply_folder_lists
 
 STATES = ("LOBBY", "MATCHING", "PREPARE", "BAN", "LOADING", "IN_GAME", "RESULT_WIN", "RESULT_LOSE")
@@ -214,7 +215,18 @@ class LogStateDetector:
 
     def reset(self):
         self._phase = None
+        self.offline_mode = None
         self._battle_end_seen = self._result_signal_seen = False
+
+    def offline_phase(self, mode, phase):
+        # Both the game state and the log can report the same visit, in
+        # either order. Never regress from playback to a late loading event.
+        if self.offline_mode == mode and self._phase in (phase, "IN_GAME"):
+            return None
+        self.offline_mode = mode
+        self._phase = phase
+        self._battle_end_seen = self._result_signal_seen = False
+        return phase
 
     def set_player_name(self, value):
         self.player_names = set(filter(None, (name.strip() for name in value.splitlines())))
@@ -235,6 +247,20 @@ class LogStateDetector:
         return accepts_transition(self._phase, state, text, self._battle_end_seen, self._result_signal_seen)
 
     def feed(self, line):
+        mode = offline_entry(line)
+        if mode:
+            return self.offline_phase(mode, "LOADING")
+        if self.offline_mode:
+            if LOADING_CLOSED.search(line) or "ON GAME START" in line:
+                return self.offline_phase(self.offline_mode, "IN_GAME")
+            if "Load State StateBattleNet" in line:
+                self.reset()
+                return None
+            if "Load State StateLobby" in line or "LoadSceneAsync: LobbyMain" in line:
+                self.reset()
+            else:
+                # Recorded events and matchmaking teardown are not live results.
+                return None
         target = None
         if "Load State StateLobby" in line or "LoadSceneAsync: LobbyMain" in line:
             target = "LOBBY"
